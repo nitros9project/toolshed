@@ -143,11 +143,12 @@ error_code _diskimage_identify(const char *pathname, diskimage_format *format)
 }
 
 
-/* Return the sectors on track 0 if LSN0 describes a disk with a short track
-   0, or 0 if not.  Only OS-9 disks have one, and a raw image has nowhere else
-   to record it.  All of this must agree, so that the first sector of any
-   other disk is very unlikely to be taken for it. */
-static u_int raw_short_track0(const lsn0_sect *lsn0, long long slots)
+/* Return the sectors on track 0 if LSN0 describes an OS-9 disk with a short
+   track 0, and set *spt to its sectors per track; return 0 if not.  Only OS-9
+   disks have one, and a raw image has nowhere else to record it.  All of this
+   must agree, so that the first sector of any other disk is very unlikely to
+   be taken for it. */
+static u_int short_track0(const lsn0_sect *lsn0, u_int *spt)
 {
 	int is_osk = memcmp(lsn0->dd_sync, "Cruz", 4) == 0;
 	u_char *pd_sct = (u_char *)(is_osk ? lsn0->dd_opt.m68k.pd_sct : lsn0->dd_opt.m6809.pd_sct);
@@ -155,16 +156,33 @@ static u_int raw_short_track0(const lsn0_sect *lsn0, long long slots)
 	u_int total = int3((u_char *)lsn0->dd_tot);
 	u_int track0 = int2(pd_t0s);
 
+	*spt = int2((u_char *)lsn0->dd_spt);
 	if (is_osk && int2((u_char *)lsn0->dd_lsnsize) > 1)
 	{
 		return 0;
 	}
-	if (int2((u_char *)lsn0->dd_spt) != DI_RAW_SECTORS_PER_TRACK || int2(pd_sct) != DI_RAW_SECTORS_PER_TRACK)
+	if (*spt == 0 || int2(pd_sct) != *spt)
 	{
 		return 0;
 	}
-	if (track0 == 0 || track0 >= DI_RAW_SECTORS_PER_TRACK || total < track0 ||
-	    (total - track0) % DI_RAW_SECTORS_PER_TRACK != 0)
+	if (track0 == 0 || track0 >= *spt || total < track0 || (total - track0) % *spt != 0)
+	{
+		return 0;
+	}
+
+	return track0;
+}
+
+
+/* Return the sectors on track 0 if LSN0 describes a disk with a short track
+   0 that the file can hold with the track's unused slots kept, or 0 if not. */
+static u_int raw_short_track0(const lsn0_sect *lsn0, long long slots)
+{
+	u_int spt;
+	u_int track0 = short_track0(lsn0, &spt);
+	u_int total = int3((u_char *)lsn0->dd_tot);
+
+	if (track0 == 0 || spt != DI_RAW_SECTORS_PER_TRACK)
 	{
 		return 0;
 	}
@@ -176,6 +194,233 @@ static u_int raw_short_track0(const lsn0_sect *lsn0, long long slots)
 	}
 
 	return track0;
+}
+
+
+/* How a raw image of a disk with a short track 0 might be laid out: padded,
+   keeping the track's unused slots, or packed, leaving them out. */
+typedef struct
+{
+	diskimage_id disk;
+	long long slots;	/* whole sectors in the file */
+	u_int total;		/* DD.TOT */
+	u_int spt;
+	u_int t0s;
+	int packed;		/* the layout being tried */
+	u_int beyond;		/* checks made of sectors at or past T0S */
+	u_int faults;		/* of those, the ones that failed */
+} t0_layout;
+
+
+/* Read LSN 'lsn' as the layout being tried would place it.  Return 0, or -1
+   if the file does not hold it. */
+static int layout_read(const t0_layout *layout, u_int lsn, u_char *sector)
+{
+	long long slot = lsn >= layout->t0s && !layout->packed ? (long long)lsn + layout->spt - layout->t0s : lsn;
+
+	if (lsn >= layout->total || slot >= layout->slots)
+	{
+		return -1;
+	}
+
+	return di_read_at(layout->disk, slot * DI_RAW_SECTOR_SIZE, sector, DI_RAW_SECTOR_SIZE) == 0 ? 0 : -1;
+}
+
+
+/* Record a check of a sector at 'lsn'.  Only a sector at or past T0S tells
+   the layouts apart, since the sectors before it are in the same slots in
+   both. */
+static void layout_check(t0_layout *layout, u_int lsn, int good)
+{
+	if (lsn >= layout->t0s)
+	{
+		layout->beyond++;
+		layout->faults += !good;
+	}
+}
+
+
+/* Return 1 if 'sector' could be a file descriptor: linked, with segments
+   inside the disk and enough of them for the file's size. */
+static int plausible_fd(const t0_layout *layout, const u_char *sector)
+{
+	const fd_stats *fd = (const fd_stats *)sector;
+	unsigned long long allocated = 0;
+	int i;
+
+	if (fd->fd_lnk == 0)
+	{
+		return 0;
+	}
+	for (i = 0; i < NUM_SEGS; i++)
+	{
+		u_int lsn = int3((u_char *)fd->fd_seg[i].lsn);
+		u_int count = int2((u_char *)fd->fd_seg[i].num);
+
+		if (count == 0)
+		{
+			break;
+		}
+		if (lsn == 0 || (unsigned long long)lsn + count > layout->total)
+		{
+			return 0;
+		}
+		allocated += count;
+	}
+
+	return int4((u_char *)fd->fd_siz) <= allocated * DI_RAW_SECTOR_SIZE;
+}
+
+
+/* Check the directory whose file descriptor is at 'lsn', and whose parent's
+   is at 'parent': its descriptor, its ".." and "." entries, and, while
+   'depth' allows, the descriptors of the files it lists. */
+static void layout_check_dir(t0_layout *layout, u_int lsn, u_int parent, int depth)
+{
+	u_char fd_sector[DI_RAW_SECTOR_SIZE], sector[DI_RAW_SECTOR_SIZE];
+	const fd_stats *fd = (const fd_stats *)fd_sector;
+	const os9_dir_entry *entry = (const os9_dir_entry *)sector;
+	u_int entries = DI_RAW_SECTOR_SIZE / sizeof(os9_dir_entry);
+	u_int checked = 0;
+	int i;
+
+	if (layout_read(layout, lsn, fd_sector) != 0 || !plausible_fd(layout, fd_sector) ||
+	    (fd->fd_att & 0x80) == 0)
+	{
+		layout_check(layout, lsn, 0);
+		return;
+	}
+	layout_check(layout, lsn, 1);
+
+	for (i = 0; i < NUM_SEGS && checked < 256; i++)
+	{
+		u_int data = int3((u_char *)fd->fd_seg[i].lsn);
+		u_int count = int2((u_char *)fd->fd_seg[i].num);
+		u_int n;
+
+		if (count == 0)
+		{
+			break;
+		}
+		for (n = 0; n < count && checked < 256; n++, data++)
+		{
+			u_int e;
+
+			if (layout_read(layout, data, sector) != 0)
+			{
+				layout_check(layout, data, 0);
+				return;
+			}
+			if (checked == 0)
+			{
+				/* A directory starts with "..", then ".". */
+				int good = entry[0].name[0] == '.' && entry[0].name[1] == ('.' | 0x80) &&
+					int3((u_char *)entry[0].lsn) == parent &&
+					entry[1].name[0] == ('.' | 0x80) && int3((u_char *)entry[1].lsn) == lsn;
+
+				layout_check(layout, data, good);
+				if (!good)
+				{
+					return;
+				}
+			}
+			for (e = checked == 0 ? 2 : 0; e < entries && depth > 0; e++)
+			{
+				u_int file = int3((u_char *)entry[e].lsn);
+				u_char file_fd[DI_RAW_SECTOR_SIZE];
+
+				if (entry[e].name[0] == 0)
+				{
+					continue;
+				}
+				if (layout_read(layout, file, file_fd) != 0 || !plausible_fd(layout, file_fd))
+				{
+					layout_check(layout, file, 0);
+				}
+				else if (((const fd_stats *)file_fd)->fd_att & 0x80)
+				{
+					layout_check_dir(layout, file, lsn, depth - 1);
+				}
+				else
+				{
+					layout_check(layout, file, 1);
+				}
+			}
+			checked++;
+		}
+	}
+}
+
+
+/* Return 1 if the allocation bitmap marks any of the last spt - t0s LSNs as
+   used.  A padded image as long as the file holds none of them, so the image
+   can only be packed.  Only a bitmap on track 0 is read, as it is in the
+   same slots in either layout. */
+static int bitmap_uses_tail(const t0_layout *layout, const lsn0_sect *lsn0)
+{
+	int is_osk = memcmp(lsn0->dd_sync, "Cruz", 4) == 0;
+	u_int map = is_osk && int4((u_char *)lsn0->dd_maplsn) != 0 ? int4((u_char *)lsn0->dd_maplsn) : 1;
+	u_int spc = int2((u_char *)lsn0->dd_bit);
+	u_int lsn;
+
+	if (spc == 0)
+	{
+		return 0;
+	}
+	for (lsn = layout->total - (layout->spt - layout->t0s); lsn < layout->total; lsn++)
+	{
+		u_int cluster = lsn / spc;
+		u_int byte = cluster / 8;
+		u_char sector[DI_RAW_SECTOR_SIZE];
+
+		if (byte >= int2((u_char *)lsn0->dd_map) || map + byte / DI_RAW_SECTOR_SIZE >= layout->t0s ||
+		    layout_read(layout, map + byte / DI_RAW_SECTOR_SIZE, sector) != 0)
+		{
+			return 0;
+		}
+		if (sector[byte % DI_RAW_SECTOR_SIZE] & (0x80 >> (cluster % 8)))
+		{
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+
+/* Return the sectors on track 0 if the file is a packed image of a disk with
+   a short track 0, one that leaves out the track's unused slots so each LSN
+   is at its own slot; return 0 if not.  It must hold exactly DD.TOT sectors,
+   but a padded image that is still growing can be that long too.  It is
+   packed if the bitmap marks a sector a padded image that long would not
+   hold, or if the file system reads true only as packed.  Otherwise it is
+   taken as padded. */
+static u_int raw_packed_track0(diskimage_id disk, const lsn0_sect *lsn0, long long slots)
+{
+	t0_layout packed, padded;
+
+	memset(&packed, 0, sizeof(packed));
+	packed.disk = disk;
+	packed.slots = slots;
+	packed.total = int3((u_char *)lsn0->dd_tot);
+	packed.t0s = short_track0(lsn0, &packed.spt);
+	packed.packed = 1;
+	if (packed.t0s == 0 || slots != (long long)packed.total)
+	{
+		return 0;
+	}
+	padded = packed;
+	padded.packed = 0;
+
+	if (bitmap_uses_tail(&padded, lsn0))
+	{
+		return packed.t0s;
+	}
+
+	layout_check_dir(&packed, int3((u_char *)lsn0->dd_dir), int3((u_char *)lsn0->dd_dir), 2);
+	layout_check_dir(&padded, int3((u_char *)lsn0->dd_dir), int3((u_char *)lsn0->dd_dir), 2);
+
+	return packed.beyond != 0 && packed.faults == 0 && padded.faults != 0 ? packed.t0s : 0;
 }
 
 
@@ -225,7 +470,8 @@ static error_code load_raw(diskimage_id disk, long long file_size)
 			return ec;
 		}
 
-		track0 = raw_short_track0((const lsn0_sect *)lsn0, slots);
+		disk->raw_packed_t0s = raw_packed_track0(disk, (const lsn0_sect *)lsn0, slots);
+		track0 = disk->raw_packed_t0s ? 0 : raw_short_track0((const lsn0_sect *)lsn0, slots);
 		if (track0 != 0)
 		{
 			disk->raw_track0 = track0;
@@ -438,6 +684,7 @@ error_code _diskimage_query_geometry(diskimage_id disk, diskimage_geometry *geom
 	geometry->total_sectors = disk->total_sectors;
 	geometry->write_protected = disk->write_protected;
 	geometry->extendable = disk->format == DISKIMAGE_RAW;
+	geometry->packed_track0 = disk->raw_packed_t0s != 0;
 
 	if (disk->format == DISKIMAGE_RAW)
 	{
@@ -457,7 +704,8 @@ error_code _diskimage_query_geometry(diskimage_id disk, diskimage_geometry *geom
 		geometry->sector_size = disk->sector_size;
 		geometry->first_sector[0] = disk->first_sector[0];
 		geometry->first_sector[1] = disk->first_sector[1];
-		geometry->sectors_track0 = disk->sectors_per_track - disk->raw_missing;
+		geometry->sectors_track0 = disk->raw_packed_t0s ? disk->raw_packed_t0s :
+					   disk->sectors_per_track - disk->raw_missing;
 		if (geometry->sectors_track0 > disk->total_sectors)
 		{
 			geometry->sectors_track0 = disk->total_sectors;

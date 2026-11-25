@@ -1018,6 +1018,7 @@ static error_code open_image(os9_path_id path)
 	}
 
 	path->raw_image = geometry.format == DISKIMAGE_RAW;
+	path->packed_track0 = path->raw_image && geometry.packed_track0;
 	path->sides = geometry.sides > 1 ? geometry.sides : 1;
 	path->first_sector[0] = geometry.first_sector[0];
 	path->first_sector[1] = geometry.first_sector[1];

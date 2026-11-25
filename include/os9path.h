@@ -140,6 +140,7 @@ typedef struct _os9_path_id
 	unsigned int	bps;		/* bytes per sector */
 	unsigned int	spt;		/* sectors per track */
 	unsigned int	t0s;		/* sectors per track on track zero */
+	int		packed_track0;	/* a raw image leaves out track zero's unused slots */
 	unsigned int	sides;		/* sides of a disk image with tracks */
 	unsigned int	first_sector[2];	/* number of a track's first sector, per side */
 	int		cs;		/* cluster size in bytes */

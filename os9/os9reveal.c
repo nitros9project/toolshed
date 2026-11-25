@@ -777,9 +777,9 @@ static int container_target(long long byteoff, const diskimage_byte_region *r,
 	if (path->raw_image)
 	{
 		lsn = byteoff / path->bps;
-		if (lsn >= path->t0s && lsn < path->spt)
+		if (!path->packed_track0 && lsn >= path->t0s && lsn < path->spt)
 			return (-1);
-		if (lsn >= path->spt)
+		if (!path->packed_track0 && lsn >= path->spt)
 			lsn -= path->spt - path->t0s;
 		tgt->target_offset = (unsigned int)(byteoff % path->bps);
 	}
