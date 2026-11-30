@@ -1104,6 +1104,48 @@ void test_cecb_wav_level_cas()
 	ASSERT_EQUALS(EOS_WT, level_ec);
 }
 
+/* Unsigned 8-bit silence is 128, both from bulkerase and the silence
+   written after a file. */
+void test_cecb_wav8_silence()
+{
+	unsigned char data[16];
+	cecb_path_id path;
+	error_code ec;
+	unsigned int size;
+	size_t count;
+	FILE *file;
+	int i;
+
+	ec = _cecb_bulkerase("silence8.wav", 44100, 8, 0.25);
+	ASSERT_EQUALS(0, ec);
+	file = fopen("silence8.wav", "rb");
+	ASSERT("open 8-bit tape", file != NULL);
+	fseek(file, 44, SEEK_SET);
+	count = fread(data, 1, sizeof(data), file);
+	fclose(file);
+	ASSERT_EQUALS(sizeof(data), count);
+	for (i = 0; i < (int) sizeof(data); i++)
+		ASSERT_EQUALS(128, data[i]);
+
+	ec = _cecb_create(&path, "silence8.wav,FILE", FAM_WRITE, 1, 255, 0, 0, 0);
+	ASSERT_EQUALS(0, ec);
+	size = test_string_size;
+	ec = _cecb_write(path, test_string, &size);
+	ASSERT_EQUALS(0, ec);
+	ec = _cecb_close(path);
+	ASSERT_EQUALS(0, ec);
+
+	file = fopen("silence8.wav", "rb");
+	ASSERT("reopen 8-bit tape", file != NULL);
+	fseek(file, -(long) sizeof(data), SEEK_END);
+	count = fread(data, 1, sizeof(data), file);
+	fclose(file);
+	remove("silence8.wav");
+	ASSERT_EQUALS(sizeof(data), count);
+	for (i = 0; i < (int) sizeof(data); i++)
+		ASSERT_EQUALS(128, data[i]);
+}
+
 int main()
 {
 	remove("test.c10");
@@ -1136,6 +1178,7 @@ int main()
 	RUN(test_cecb_wav_level_clipped);
 	RUN(test_cecb_wav_level_silence);
 	RUN(test_cecb_wav_level_cas);
+	RUN(test_cecb_wav8_silence);
 
 	return TEST_REPORT();
 }

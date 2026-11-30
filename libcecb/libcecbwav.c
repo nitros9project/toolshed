@@ -802,7 +802,7 @@ int _cecb_write_wav_audio_repeat_byte(cecb_path_id path, int length,
  *
  */
 
-int _cecb_write_wav_repeat_byte(cecb_path_id path, int length, char byte)
+int _cecb_write_wav_repeat_byte(cecb_path_id path, int length, unsigned char byte)
 {
 	int i;
 
@@ -902,7 +902,9 @@ static void build_sinusoidal_bufer_8(unsigned char *buffer, int length, int mc10
 		if (mc10)
 			buffer[i] = sin(increment * i + offset) > 0 ? 255 : 0;
 		else
-			buffer[i] = (sin(increment * i + offset) * 110.0) + 127.0;
+			/* Unsigned 8-bit audio is centred on 128. Round, as
+			   truncating would pull the wave towards it unevenly. */
+			buffer[i] = 128 + lround(sin(increment * i + offset) * 110.0);
 	}
 }
 

@@ -123,7 +123,7 @@ error_code _cecb_write_silence(cecb_path_id path, double length)
 		sample_count = path->wav_sample_rate * length;
 
 		if (path->wav_bits_per_sample == 8)
-			bytes_written = _cecb_write_wav_repeat_byte(path, sample_count, 127);
+			bytes_written = _cecb_write_wav_repeat_byte(path, sample_count, 128);	/* 8-bit silence */
 		else
 			bytes_written = _cecb_write_wav_repeat_byte(path, sample_count * (path->wav_bits_per_sample/8), 0);
 

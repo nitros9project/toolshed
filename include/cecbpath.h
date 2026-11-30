@@ -167,7 +167,7 @@ error_code _cecb_write_leader( cecb_path_id path );
 error_code _cecb_write_silence( cecb_path_id path, double length );
 int _cecb_write_wav_audio(cecb_path_id path, char *buffer, int total_length);
 int _cecb_write_wav_audio_repeat_byte(cecb_path_id path, int length, char byte);
-int _cecb_write_wav_repeat_byte(cecb_path_id path, int length, char byte);
+int _cecb_write_wav_repeat_byte(cecb_path_id path, int length, unsigned char byte);
 int _cecb_write_wav_repeat_short(cecb_path_id path, int length, short bytes);
 error_code _cecb_detoken(unsigned char *in_buffer, int in_size, char **out_buffer, u_int * out_size);
 error_code _cecb_entoken(unsigned char *in_buffer, int in_size, unsigned char **out_buffer, u_int * out_size, int path_type);
