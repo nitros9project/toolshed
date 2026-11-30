@@ -1711,20 +1711,20 @@ A leader is a steady tone, so its level shows how well a tape was recorded and c
     cecb -r1.5 -t0.25 leader file.wav
 
     Leader analysis. Find alternating frequencies.
-	Target ratio: 1.500000 (1.125000 - 1.875000)
+	Target ratio: 1.500 (1.125 - 1.875)
 
-	Block length 0.714172 seconds (71685-103180)
+	Block length 0.7142 seconds (71685-103180)
 	Zero crossing count: 515
-	Average ratio: 1.904762
-	High frequency average: 2100.0 Hz, max: 2100.0 Hz, min 2100.0 Hz
-	Low frequency average: 1102.5 Hz, max: 1102.5 Hz, min 1102.5 Hz
+	Average ratio: 1.905
+	High frequency average: 2100.0 Hz, max: 2100.0 Hz (21 samples), min: 2100.0 Hz (21 samples)
+	Low frequency average: 1102.5 Hz, max: 1102.5 Hz (40 samples), min: 1102.5 Hz (40 samples)
 	Peak level: -2.2 dBFS (positive -2.2 dBFS, negative -2.2 dBFS)
 	RMS level: -5.2 dBFS, crest factor: 3.0 dB
 	RMS range: -5.2 dBFS to -5.2 dBFS over 35 windows of 20 ms
 	DC offset: +0.00% of full scale
 	Clipped samples: 0 of 31495
 
-The numbers after block length are the start and end samples.
+The numbers after block length are the start and end samples. The numbers of samples after the highest and lowest frequencies are the lengths of those waves: a wave is a whole number of samples long, so a frequency can only change in the steps these show. At 44100 Hz, a 2100 Hz wave is 21 samples, and one sample more or less moves it by about 100 Hz.
 
 ---
 

@@ -123,8 +123,8 @@ static int do_leader(char **argv, char *p)
 
 		printf( "\nLeader analysis of %s.\n", p);
 		printf( "Find and report blocks of alternating frequencies.\n");
-		printf( "Target ratio: %f (%f - %f)\n", cecb_ratio, path->wav_ratio_low, path->wav_ratio_high);
-		printf( "Dead zone: %f\n\n", cecb_zero_adjust);
+		printf( "Target ratio: %.3f (%.3f - %.3f)\n", cecb_ratio, path->wav_ratio_low, path->wav_ratio_high);
+		printf( "Dead zone: %g\n\n", cecb_zero_adjust);
 	
 		if(path->tape_type == WAV)
 		{
@@ -205,13 +205,20 @@ static void print_stats(cecb_path_id path, long start_block, long count, long hi
 {
 	long end_block = MIN(path->wav_crossings[0], path->wav_total_samples);
 
-	printf( "Block length %f seconds (%ld-%ld)\n", (end_block - start_block) / (float)path->wav_sample_rate, start_block, end_block );
+	double rate = path->wav_sample_rate;
+	double high_average = (double) high_sum / count, low_average = (double) low_sum / count;
+
+	/* One sample is 1/rate seconds, so four places (0.1 ms) is all a
+	   block length can claim at the usual rates. */
+	printf( "Block length %.4f seconds (%ld-%ld)\n", (end_block - start_block) / rate, start_block, end_block );
 	printf( "Zero crossing count: %ld\n", count);
-	printf( "Average ratio: %f\n", ((float)path->wav_sample_rate / ((float)high_sum / count)) / ((float)path->wav_sample_rate / ((float)low_sum / count)));
-	printf( "High frequency average: %.1f Hz, ", (float)path->wav_sample_rate / ((float)high_sum / count));
-	printf( "max: %.1f Hz, min %.1f Hz\n", (float)path->wav_sample_rate / high_min, (float)path->wav_sample_rate / high_max);
-	printf( "Low frequency average: %.1f Hz, ", (float)path->wav_sample_rate / ((float)low_sum / count));
-	printf( "max: %.1f Hz, min %.1f Hz\n", (float)path->wav_sample_rate / low_min, (float)path->wav_sample_rate / low_max);
+	printf( "Average ratio: %.3f\n", low_average / high_average);
+	/* A single wave is a whole number of samples long, so its length in
+	   samples shows how coarse its frequency is. */
+	printf( "High frequency average: %.1f Hz, ", rate / high_average);
+	printf( "max: %.1f Hz (%ld samples), min: %.1f Hz (%ld samples)\n", rate / high_min, high_min, rate / high_max, high_max);
+	printf( "Low frequency average: %.1f Hz, ", rate / low_average);
+	printf( "max: %.1f Hz (%ld samples), min: %.1f Hz (%ld samples)\n", rate / low_min, low_min, rate / low_max, low_max);
 	print_level(path, start_block, end_block);
 	printf( "\n");
 }

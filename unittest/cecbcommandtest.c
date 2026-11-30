@@ -370,7 +370,12 @@ static void check_leader_level(int bits, const char *level, const char *peak)
 	ASSERT("the first leader's level", first != NULL);
 	second = strstr(first + 1, peak);
 	ASSERT("the second leader's level", second != NULL);
-	ASSERT("both leaders found", strstr(output, "Block length 0.714172 seconds") != NULL);
+	ASSERT("both leaders found", strstr(output, "Block length 0.7142 seconds") != NULL);
+	ASSERT("the ratio", strstr(output, "Average ratio: 1.905\n") != NULL);
+	ASSERT("the high frequency",
+	       strstr(output, "max: 2100.0 Hz (21 samples), min: 2100.0 Hz (21 samples)\n") != NULL);
+	ASSERT("the low frequency",
+	       strstr(output, "max: 1102.5 Hz (40 samples), min: 1102.5 Hz (40 samples)\n") != NULL);
 }
 
 /* Leader shows the level of each leader. ToolShed writes a sine of
