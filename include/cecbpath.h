@@ -176,6 +176,24 @@ error_code position_tape(cecb_path_id path, long sample_position);
 void advance_to_next_leader(cecb_path_id path, double timeout, double min_length);
 error_code create_sinusoidal_write_buffers(cecb_path_id path);
 
+/* Signal level of a run of WAV samples. Levels are fractions of full
+   scale (1.0), so 20 * log10() of one is its level in dBFS. */
+typedef struct
+{
+	long	sample_count;		/* samples measured */
+	double	peak_positive;		/* highest sample, 0 or more */
+	double	peak_negative;		/* lowest sample, 0 or less */
+	double	dc_offset;			/* mean of the samples */
+	double	rms;				/* RMS about the mean, so DC is left out */
+	long	window_count;		/* RMS windows measured */
+	double	window_rms_min;		/* quietest window */
+	double	window_rms_max;		/* loudest window */
+	long	clipped;			/* samples at the format's lowest or highest value */
+} cecb_wav_level;
+
+error_code _cecb_wav_level(cecb_path_id path, long start, long end, double window_seconds, cecb_wav_level *level);
+double _cecb_level_db(double level);
+
 /* WAV and CAS global settings copied by _cecb_open and _cecb_create */
 extern double cecb_ratio;
 extern double cecb_threshold;

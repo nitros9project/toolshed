@@ -454,6 +454,195 @@ static int read_float_sample(cecb_path_id path, double *value)
 }
 
 /*
+ * read_level_sample()
+ *
+ * Read the next sample as a fraction of full scale, -1.0 to just
+ * under 1.0 for integer formats. clipped is set when the sample is
+ * the lowest or highest value the format can hold. Returns non-zero
+ * at the end of the file.
+ */
+
+static int read_level_sample(cecb_path_id path, double *value, int *clipped)
+{
+	if (path->wav_bits_per_sample == 8 && path->wav_audioFormat == 1)
+	{
+		int c = fgetc(path->fd);
+
+		if (c == EOF)
+			return -1;
+		*value = (c - 128) / 128.0;
+		*clipped = (c == 0 || c == 255);
+	}
+	else if (path->wav_bits_per_sample == 16 && path->wav_audioFormat == 1)
+	{
+		short s;
+
+		if (fread_le_sshort(&s, path->fd) != 2)
+			return -1;
+		*value = s / 32768.0;
+		*clipped = (s == SHRT_MIN || s == SHRT_MAX);
+	}
+	else if (path->wav_bits_per_sample == 24 && path->wav_audioFormat == 1)
+	{
+		int i;
+
+		if (fread_le_24bit(&i, path->fd) != 3)
+			return -1;
+		*value = i / 8388608.0;
+		*clipped = (i == -8388608 || i == 8388607);
+	}
+	else if (path->wav_bits_per_sample == 32 && path->wav_audioFormat == 1)
+	{
+		int i;
+
+		if (fread_le_sint(&i, path->fd) != 4)
+			return -1;
+		*value = i / 2147483648.0;
+		*clipped = (i == INT32_MIN || i == INT32_MAX);
+	}
+	else if (path->wav_audioFormat == 3)
+	{
+		if (read_float_sample(path, value) != 0)
+			return -1;
+		*clipped = (*value >= 1.0 || *value <= -1.0);
+	}
+	else
+	{
+		return -1;
+	}
+
+	return 0;
+}
+
+/*
+ * window_rms()
+ *
+ * RMS of a window about its own mean.
+ */
+
+static double window_rms(double sum, double sum_squares, long count)
+{
+	double mean = sum / count;
+	double variance = sum_squares / count - mean * mean;
+
+	return variance > 0.0 ? sqrt(variance) : 0.0;
+}
+
+/*
+ * _cecb_wav_level()
+ *
+ * Measure the signal level of samples start up to end in a WAV tape.
+ * The RMS is also taken over windows of window_seconds, to show how
+ * steady the level is. A run too short for one whole window is one
+ * window. The tape is left where it was, so a scan can go on after.
+ */
+
+error_code _cecb_wav_level(cecb_path_id path, long start, long end, double window_seconds, cecb_wav_level *level)
+{
+	long saved_sample, window_length, window_fill = 0, i;
+	long saved_offset;
+	double sum = 0.0, sum_squares = 0.0;
+	double window_sum = 0.0, window_squares = 0.0, rms;
+	double value;
+	int clipped;
+	error_code ec = 0;
+
+	memset(level, 0, sizeof(*level));
+
+	if (path->tape_type != WAV)
+		return EOS_WT;
+
+	if (end > path->wav_total_samples)
+		end = path->wav_total_samples;
+
+	if (start < 0 || start >= end)
+		return EOS_IA;
+
+	window_length = (long) (window_seconds * path->wav_sample_rate);
+	if (window_length < 1)
+		window_length = 1;
+
+	saved_sample = path->wav_current_sample;
+	saved_offset = ftell(path->fd);
+
+	position_tape(path, start);
+
+	for (i = start; i < end; i++)
+	{
+		if (read_level_sample(path, &value, &clipped) != 0)
+			break;
+
+		level->sample_count++;
+		sum += value;
+		sum_squares += value * value;
+		level->clipped += clipped;
+
+		if (value > level->peak_positive)
+			level->peak_positive = value;
+		if (value < level->peak_negative)
+			level->peak_negative = value;
+
+		window_sum += value;
+		window_squares += value * value;
+		window_fill++;
+
+		if (window_fill == window_length)
+		{
+			rms = window_rms(window_sum, window_squares, window_fill);
+
+			if (level->window_count == 0 || rms < level->window_rms_min)
+				level->window_rms_min = rms;
+			if (level->window_count == 0 || rms > level->window_rms_max)
+				level->window_rms_max = rms;
+
+			level->window_count++;
+			window_sum = 0.0;
+			window_squares = 0.0;
+			window_fill = 0;
+		}
+	}
+
+	if (level->sample_count == 0)
+	{
+		ec = EOS_EOF;
+	}
+	else
+	{
+		level->dc_offset = sum / level->sample_count;
+		level->rms = window_rms(sum, sum_squares, level->sample_count);
+
+		if (level->window_count == 0)
+		{
+			level->window_count = 1;
+			level->window_rms_min = level->rms;
+			level->window_rms_max = level->rms;
+		}
+	}
+
+	fseek(path->fd, saved_offset, SEEK_SET);
+	path->wav_current_sample = saved_sample;
+
+	return ec;
+}
+
+/*
+ * _cecb_level_db()
+ *
+ * A level as a fraction of full scale, in dBFS. Silence is -HUGE_VAL.
+ */
+
+double _cecb_level_db(double level)
+{
+	if (level < 0.0)
+		level = -level;
+
+	if (level == 0.0)
+		return -HUGE_VAL;
+
+	return 20.0 * log10(level);
+}
+
+/*
  * advance_to_next_leader()
  *
  *
