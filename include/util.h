@@ -77,6 +77,7 @@ int cecbfstat(int, char **);
 int cecbbulkerase(int, char **);
 int cecbcopy(int, char **);
 int cecbleader(int, char **);
+int cecbscore(int, char **);
 
 #ifdef __cplusplus
 }

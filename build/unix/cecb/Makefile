@@ -6,7 +6,7 @@ vpath %.c ../../../cecb ../../../os9 ../../../decb
 CFLAGS	+= -I../../../include -Wall -MMD -MP
 
 SRCS = cecbbulkerase.c cecbdir.c cecbfstat.c cecb_main.c cecbcopy.c cecbleader.c \
-	cecbdumpblock.c decblist.c
+	cecbdumpblock.c cecbscore.c decblist.c
 OBJS = $(SRCS:.c=.o)
 DEPS = $(OBJS:.o=.d)
 

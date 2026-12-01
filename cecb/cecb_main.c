@@ -54,6 +54,7 @@ static struct cmdtbl table[] = {
 	{cecbbulkerase, "bulkerase", "be", "Create blank cassette images."},
 	{cecbcopy, "copy", "cp", "Copy files between images and native files."},
 	{cecbleader, "leader", "le", "Analyze leaders in a WAV cassette image."},
+	{cecbscore, "score", "sc", "Grade a WAV capture by how surely a CoCo would load it."},
 	{NULL, NULL, NULL, NULL}
 };
 
