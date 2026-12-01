@@ -8,7 +8,12 @@
 #include <limits.h>
 
 double cecb_ratio = 1.85;
-double cecb_threshold = 0.2;
+/* Leader search accepts a long/short wave pair whose ratio is within
+   this fraction of cecb_ratio: 1.30 to 2.41 at 30%. Real captures can
+   run slow with their tones close together (about 1810 and 1150 Hz,
+   pairs down to 1.42) and still load on a CoCo, which times each bit
+   against fixed limits; a narrower window split their leaders. */
+double cecb_threshold = 0.3;
 double cecb_zero_adjust = 0.00001;
 long cecb_start_sample = 0;
 int cecb_suggest_mc10 = 0;

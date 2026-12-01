@@ -25,7 +25,7 @@ static char const *const helpMessage[] = {
 	"Options:\n",
 	"     -r<real> = Set WAV FSK aspect ratio for autodetection. Default: 1.85\n",
 	"     -t<%>    = Set WAV FSK aspect ratio threshold. Default: 0.3 (30%)\n",
-	"     -n<%>    = Set near-zero threshold for WAV samples. Default: 0.01 (1%)\n",
+	"     -n<%>    = Set near-zero threshold for WAV samples. Default: 0.00001 (0.001%)\n",
 	"     -s<n>    = Start at sample/bit <n> in the input file.\n",
 	"     -z       = Suggest MC-10 mode.\n",
 	"                 Use MC-10 WAV files and MicroColor BASIC tokens.\n",

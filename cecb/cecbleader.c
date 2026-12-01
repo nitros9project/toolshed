@@ -200,8 +200,8 @@ void print_stats(cecb_path_id path, long start_block, long count, long high_sum,
 	printf( "Zero crossing count: %ld\n", count);
 	printf( "Average ratio: %f\n", ((float)path->wav_sample_rate / ((float)high_sum / count)) / ((float)path->wav_sample_rate / ((float)low_sum / count)));
 	printf( "High frequency average: %.1f Hz, ", (float)path->wav_sample_rate / ((float)high_sum / count));
-	printf( "max: %.1f Hz, min %.1f Hz\n", (float)path->wav_sample_rate / high_max, (float)path->wav_sample_rate / high_min);
+	printf( "max: %.1f Hz, min %.1f Hz\n", (float)path->wav_sample_rate / high_min, (float)path->wav_sample_rate / high_max);
 	printf( "Low frequency average: %.1f Hz, ", (float)path->wav_sample_rate / ((float)low_sum / count));
-	printf( "max: %.1f Hz, min %.1f Hz\n", (float)path->wav_sample_rate / low_max, (float)path->wav_sample_rate / low_min);
+	printf( "max: %.1f Hz, min %.1f Hz\n", (float)path->wav_sample_rate / low_min, (float)path->wav_sample_rate / low_max);
 	printf( "\n");
 }
