@@ -9,6 +9,7 @@
 #include "tinytest.h"
 #include <toolshed.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <limits.h>
 
@@ -640,6 +641,104 @@ void test_cecb_wav_float()
 	remove("float64.wav");
 }
 
+/* Write 'count' samples of 'value' as 16-bit PCM. */
+static void put_samples(FILE *file, short value, int count)
+{
+	while (count-- > 0)
+		put_le(file, (unsigned short) value, 2);
+}
+
+/* A recording often opens with a long motor-start gap held inside the
+   zero band, so it has no crossings, and then a turn-on transient before
+   the leader. The leader search must time the leader from its first
+   crossing. Timing it from where the search began made the gap count as
+   leader, and the first transient wave pair that fit the ratio set the
+   bit timing on its own, so the header block was misread. */
+void test_cecb_wav_silence_before_leader()
+{
+	unsigned char header[44];
+	unsigned int data_length, samples, i, size;
+	cecb_path_id path;
+	error_code ec, read_ec, close_ec;
+	char buffer[64];
+	size_t count;
+	FILE *in, *out;
+	short *tape;
+	unsigned int first, written;
+	/* One 60-sample cycle then one of 32: a leader-like ratio (1.875),
+	   but slow enough that a bit threshold taken from this pair alone
+	   (46) is above the 40-sample 1200 Hz wave of a 0 bit. */
+	const int halves[] = { 30, 30, 30, 16, 16 };
+	/* One second of silence, then the transient and two zero samples,
+	   so its last half ends in a crossing but no wave runs past 6 ms. */
+	const unsigned int silence = 44100, gap = 2;
+
+	ec = _cecb_bulkerase("leader16.wav", 44100, 16, 0.5);
+	ASSERT_EQUALS(0, ec);
+	ec = _cecb_create(&path, "leader16.wav,FILE", FAM_WRITE, 1, 255, 0, 0, 0);
+	ASSERT_EQUALS(0, ec);
+	size = test_string_size;
+	ec = _cecb_write(path, test_string, &size);
+	ASSERT_EQUALS(0, ec);
+	ec = _cecb_close(path);
+	ASSERT_EQUALS(0, ec);
+
+	in = fopen("leader16.wav", "rb");
+	ASSERT("open 16-bit tape", in != NULL);
+	count = fread(header, 1, sizeof(header), in);
+	ASSERT_EQUALS(sizeof(header), count);
+	data_length = int4le(header + 40);
+	samples = data_length / 2;
+	tape = malloc(samples * sizeof(short));
+	ASSERT("tape buffer", tape != NULL);
+	for (i = 0; i < samples; i++)
+	{
+		int lo = fgetc(in), hi = fgetc(in);
+
+		tape[i] = (short) (lo | hi << 8);
+	}
+	fclose(in);
+	remove("leader16.wav");
+
+	/* Drop the written tape's own silence, so the transient runs
+	   straight into the leader as it does on a real recording. */
+	for (first = 0; first < samples && tape[first] == 0; first++)
+		;
+	ASSERT("tape has a leader", first < samples);
+
+	written = silence + gap + (samples - first);
+	for (i = 0; i < sizeof(halves) / sizeof(halves[0]); i++)
+		written += halves[i];
+
+	out = fopen("transient.wav", "wb");
+	ASSERT("create transient tape", out != NULL);
+	fwrite("RIFF", 1, 4, out);
+	put_le(out, 36 + written * 2, 4);
+	fwrite(header + 8, 1, 32, out);
+	put_le(out, written * 2, 4);
+
+	put_samples(out, 0, silence);
+	for (i = 0; i < sizeof(halves) / sizeof(halves[0]); i++)
+		put_samples(out, (i & 1) ? -8000 : 8000, halves[i]);
+	put_samples(out, 0, gap);
+	for (i = first; i < samples; i++)
+		put_le(out, (unsigned short) tape[i], 2);
+
+	fclose(out);
+	free(tape);
+
+	ec = _cecb_open(&path, "transient.wav,FILE", FAM_READ);
+	ASSERT_EQUALS(0, ec);
+	size = sizeof(buffer);
+	read_ec = _cecb_read(path, buffer, &size);
+	close_ec = _cecb_close(path);
+	ASSERT_EQUALS(0, read_ec);
+	ASSERT_EQUALS(0, close_ec);
+	ASSERT_EQUALS(test_string_size, size);
+	ASSERT_MEM_EQUALS(test_string, buffer, size);
+	remove("transient.wav");
+}
+
 void test_cecb_write_read_only()
 {
 	cecb_path_id path;
@@ -877,6 +976,7 @@ int main()
 	RUN(test_cecb_bulkerase_header);
 	RUN(test_cecb_wav_chunk_before_data);
 	RUN(test_cecb_wav_float);
+	RUN(test_cecb_wav_silence_before_leader);
 	RUN(test_cecb_ncpy_name);
 	RUN(test_cecb_cas_last_byte);
 	RUN(test_cecb_cas_append_keeps_bits);
