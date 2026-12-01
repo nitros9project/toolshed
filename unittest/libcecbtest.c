@@ -9,6 +9,7 @@
 #include "tinytest.h"
 #include <toolshed.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <limits.h>
 
@@ -640,6 +641,104 @@ void test_cecb_wav_float()
 	remove("float64.wav");
 }
 
+/* Write 'count' samples of 'value' as 16-bit PCM. */
+static void put_samples(FILE *file, short value, int count)
+{
+	while (count-- > 0)
+		put_le(file, (unsigned short) value, 2);
+}
+
+/* A recording often opens with a long motor-start gap held inside the
+   zero band, so it has no crossings, and then a turn-on transient before
+   the leader. The leader search must time the leader from its first
+   crossing. Timing it from where the search began made the gap count as
+   leader, and the first transient wave pair that fit the ratio set the
+   bit timing on its own, so the header block was misread. */
+void test_cecb_wav_silence_before_leader()
+{
+	unsigned char header[44];
+	unsigned int data_length, samples, i, size;
+	cecb_path_id path;
+	error_code ec, read_ec, close_ec;
+	char buffer[64];
+	size_t count;
+	FILE *in, *out;
+	short *tape;
+	unsigned int first, written;
+	/* One 60-sample cycle then one of 32: a leader-like ratio (1.875),
+	   but slow enough that a bit threshold taken from this pair alone
+	   (46) is above the 40-sample 1200 Hz wave of a 0 bit. */
+	const int halves[] = { 30, 30, 30, 16, 16 };
+	/* One second of silence, then the transient and two zero samples,
+	   so its last half ends in a crossing but no wave runs past 6 ms. */
+	const unsigned int silence = 44100, gap = 2;
+
+	ec = _cecb_bulkerase("leader16.wav", 44100, 16, 0.5);
+	ASSERT_EQUALS(0, ec);
+	ec = _cecb_create(&path, "leader16.wav,FILE", FAM_WRITE, 1, 255, 0, 0, 0);
+	ASSERT_EQUALS(0, ec);
+	size = test_string_size;
+	ec = _cecb_write(path, test_string, &size);
+	ASSERT_EQUALS(0, ec);
+	ec = _cecb_close(path);
+	ASSERT_EQUALS(0, ec);
+
+	in = fopen("leader16.wav", "rb");
+	ASSERT("open 16-bit tape", in != NULL);
+	count = fread(header, 1, sizeof(header), in);
+	ASSERT_EQUALS(sizeof(header), count);
+	data_length = int4le(header + 40);
+	samples = data_length / 2;
+	tape = malloc(samples * sizeof(short));
+	ASSERT("tape buffer", tape != NULL);
+	for (i = 0; i < samples; i++)
+	{
+		int lo = fgetc(in), hi = fgetc(in);
+
+		tape[i] = (short) (lo | hi << 8);
+	}
+	fclose(in);
+	remove("leader16.wav");
+
+	/* Drop the written tape's own silence, so the transient runs
+	   straight into the leader as it does on a real recording. */
+	for (first = 0; first < samples && tape[first] == 0; first++)
+		;
+	ASSERT("tape has a leader", first < samples);
+
+	written = silence + gap + (samples - first);
+	for (i = 0; i < sizeof(halves) / sizeof(halves[0]); i++)
+		written += halves[i];
+
+	out = fopen("transient.wav", "wb");
+	ASSERT("create transient tape", out != NULL);
+	fwrite("RIFF", 1, 4, out);
+	put_le(out, 36 + written * 2, 4);
+	fwrite(header + 8, 1, 32, out);
+	put_le(out, written * 2, 4);
+
+	put_samples(out, 0, silence);
+	for (i = 0; i < sizeof(halves) / sizeof(halves[0]); i++)
+		put_samples(out, (i & 1) ? -8000 : 8000, halves[i]);
+	put_samples(out, 0, gap);
+	for (i = first; i < samples; i++)
+		put_le(out, (unsigned short) tape[i], 2);
+
+	fclose(out);
+	free(tape);
+
+	ec = _cecb_open(&path, "transient.wav,FILE", FAM_READ);
+	ASSERT_EQUALS(0, ec);
+	size = sizeof(buffer);
+	read_ec = _cecb_read(path, buffer, &size);
+	close_ec = _cecb_close(path);
+	ASSERT_EQUALS(0, read_ec);
+	ASSERT_EQUALS(0, close_ec);
+	ASSERT_EQUALS(test_string_size, size);
+	ASSERT_MEM_EQUALS(test_string, buffer, size);
+	remove("transient.wav");
+}
+
 void test_cecb_write_read_only()
 {
 	cecb_path_id path;
@@ -1146,6 +1245,133 @@ void test_cecb_wav8_silence()
 		ASSERT_EQUALS(128, data[i]);
 }
 
+/* State for writing the slow-tone tape below. */
+struct slow_tape
+{
+	FILE *file;
+	unsigned int samples;
+	unsigned int zeros;	/* 0 bits written, to place the jitter */
+	int stretch;		/* the next 1 bit follows a short 0 bit */
+};
+
+/* Write one square cycle of 'length' samples: half high, half low. */
+static void slow_cycle(struct slow_tape *t, int length)
+{
+	int i;
+
+	for (i = 0; i < length; i++)
+		put_le(t->file, (unsigned short) (i < length / 2 ? 8000 : -8000), 2);
+	t->samples += length;
+}
+
+/* Write a byte LSB first. A 1 bit is a 24-sample cycle (1837 Hz at
+   44.1 kHz), a 0 bit a 38-sample one (1161 Hz): a ratio of 1.58, like a
+   real capture whose tones ran at about 1810 and 1150 Hz. Every 16th 0
+   bit is one sample short and the 1 bit after it two samples long, a
+   37/26 pair of ratio 1.42, as the capture's tones wander. */
+static void slow_byte(struct slow_tape *t, unsigned char byte)
+{
+	int bit;
+
+	for (bit = 0; bit < 8; bit++)
+	{
+		if ((byte >> bit) & 1)
+		{
+			slow_cycle(t, t->stretch ? 26 : 24);
+			t->stretch = 0;
+		}
+		else
+		{
+			t->stretch = (++t->zeros % 16) == 0;
+			slow_cycle(t, t->stretch ? 37 : 38);
+		}
+	}
+}
+
+/* Write a quarter second of silence, a leader and a block. */
+static void slow_block(struct slow_tape *t, unsigned char type,
+		       const unsigned char *data, int length)
+{
+	unsigned char checksum = type + length;
+	int i;
+
+	for (i = 0; i < 11025; i++)
+		put_le(t->file, 0, 2);
+	t->samples += 11025;
+	for (i = 0; i < 128; i++)
+		slow_byte(t, 0x55);
+	slow_byte(t, 0x3c);
+	slow_byte(t, type);
+	slow_byte(t, length);
+	for (i = 0; i < length; i++)
+	{
+		slow_byte(t, data[i]);
+		checksum += data[i];
+	}
+	slow_byte(t, checksum);
+	slow_byte(t, 0x55);
+}
+
+/* A CoCo's ROM decides each bit by an absolute period limit (a 1 if the
+   cycle is shorter than about 620 us), so it reads a tape whose tones
+   run slow and close together. cecb finds a leader by the ratio of each
+   long and short wave pair, and needs half a second of pairs inside the
+   window around -r. With the window at 20% (1.48 to 2.22) the occasional
+   1.42 pair split every leader into short pieces and nothing was found;
+   at the documented 30% (1.30 to 2.41) the tape reads. */
+void test_cecb_wav_slow_tones()
+{
+	const unsigned char header[15] = {
+		'F', 'I', 'L', 'E', ' ', ' ', ' ', ' ', 1, 0xff, 0, 0, 0, 0, 0
+	};
+	struct slow_tape t = { NULL, 0, 0, 0 };
+	cecb_path_id path;
+	error_code ec, read_ec, close_ec;
+	char buffer[64];
+	unsigned int size;
+	int i;
+
+	t.file = fopen("slowtone.wav", "wb");
+	ASSERT("create slow tone tape", t.file != NULL);
+	fwrite("RIFF", 1, 4, t.file);
+	put_le(t.file, 0, 4);
+	fwrite("WAVEfmt ", 1, 8, t.file);
+	put_le(t.file, 16, 4);
+	put_le(t.file, 1, 2);
+	put_le(t.file, 1, 2);
+	put_le(t.file, 44100, 4);
+	put_le(t.file, 44100 * 2, 4);
+	put_le(t.file, 2, 2);
+	put_le(t.file, 16, 2);
+	fwrite("data", 1, 4, t.file);
+	put_le(t.file, 0, 4);
+
+	slow_block(&t, 0x00, header, sizeof(header));
+	slow_block(&t, 0x01, (const unsigned char *) test_string,
+		   test_string_size);
+	slow_block(&t, 0xff, NULL, 0);
+	for (i = 0; i < 11025; i++)
+		put_le(t.file, 0, 2);
+	t.samples += 11025;
+
+	fseek(t.file, 4, SEEK_SET);
+	put_le(t.file, 36 + t.samples * 2, 4);
+	fseek(t.file, 40, SEEK_SET);
+	put_le(t.file, t.samples * 2, 4);
+	fclose(t.file);
+
+	ec = _cecb_open(&path, "slowtone.wav,FILE", FAM_READ);
+	ASSERT_EQUALS(0, ec);
+	size = sizeof(buffer);
+	read_ec = _cecb_read(path, buffer, &size);
+	close_ec = _cecb_close(path);
+	ASSERT_EQUALS(0, read_ec);
+	ASSERT_EQUALS(0, close_ec);
+	ASSERT_EQUALS(test_string_size, size);
+	ASSERT_MEM_EQUALS(test_string, buffer, size);
+	remove("slowtone.wav");
+}
+
 int main()
 {
 	remove("test.c10");
@@ -1168,6 +1394,7 @@ int main()
 	RUN(test_cecb_bulkerase_header);
 	RUN(test_cecb_wav_chunk_before_data);
 	RUN(test_cecb_wav_float);
+	RUN(test_cecb_wav_silence_before_leader);
 	RUN(test_cecb_ncpy_name);
 	RUN(test_cecb_cas_last_byte);
 	RUN(test_cecb_cas_append_keeps_bits);
@@ -1179,6 +1406,7 @@ int main()
 	RUN(test_cecb_wav_level_silence);
 	RUN(test_cecb_wav_level_cas);
 	RUN(test_cecb_wav8_silence);
+	RUN(test_cecb_wav_slow_tones);
 
 	return TEST_REPORT();
 }

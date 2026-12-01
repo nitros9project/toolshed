@@ -666,12 +666,18 @@ void advance_to_next_leader(cecb_path_id path, double timeout, double min_length
 		position_limit = path->wav_current_sample + (timeout * path->wav_sample_rate);
 	}
 	
-	start_block = path->wav_current_sample;
 	path->wav_crossings[4] = next_zero_crossing(path);
 	path->wav_crossings[3] = next_zero_crossing(path);
 	path->wav_crossings[2] = next_zero_crossing(path);
 	path->wav_crossings[1] = next_zero_crossing(path);
 	path->wav_crossings[0] = next_zero_crossing(path);
+
+	/* Time the leader from its first crossing, not from where the search
+	   began. Silence before it (a motor-start gap held inside the zero
+	   band) has no crossings, and counting it would let the first wave
+	   pair that fits the ratio pass as a whole leader, setting the bit
+	   timing from that one pair. */
+	start_block = path->wav_crossings[4];
 	
 	low_sum = 0;
 	high_sum = 0;

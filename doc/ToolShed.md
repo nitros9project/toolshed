@@ -1436,7 +1436,7 @@ This command is intended for BASIC cassette and disk image files only.
 <table>
 <tr><td>-r[real]</td><td>Set WAV file FSK aspect ratio for autodetection. Default: 1.85</td></tr>
 <tr><td>-t[%]</td><td>Set WAV file FSK aspect ratio threshold. Default: 0.3 (30%)</td></tr>
-<tr><td>-n[%]</td><td>Set near-zero threshold for WAV samples. Default: 0.01 (1%)</td></tr>
+<tr><td>-n[%]</td><td>Set near-zero threshold for WAV samples. Default: 0.00001 (0.001%)</td></tr>
 <tr><td>-s[n]</td><td>Start at sample/bit [n] in the input file.</td></tr>
 <tr><td>-z</td><td>Suggest MC-10 mode. Use MC-10 WAV files and MicroColor BASIC tokens.</td></tr>
 </table>
