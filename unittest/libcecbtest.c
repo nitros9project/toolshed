@@ -956,6 +956,297 @@ void test_cecb_cas_start_bit()
 	remove("startbit.cas");
 }
 
+/* Write a mono WAV at 44100 Hz holding values, which are fractions of
+   full scale. format is 1 for PCM or 3 for float. */
+static int write_level_wav(const char *name, int format, int bits,
+			   const double *values, long count)
+{
+	long data_length = count * (bits / 8), i;
+	FILE *out = fopen(name, "wb");
+
+	if (out == NULL)
+		return -1;
+
+	fwrite("RIFF", 1, 4, out);
+	put_le(out, 4 + 8 + 16 + 8 + data_length, 4);
+	fwrite("WAVEfmt ", 1, 8, out);
+	put_le(out, 16, 4);
+	put_le(out, format, 2);
+	put_le(out, 1, 2);
+	put_le(out, 44100, 4);
+	put_le(out, 44100 * (bits / 8), 4);
+	put_le(out, bits / 8, 2);
+	put_le(out, bits, 2);
+	fwrite("data", 1, 4, out);
+	put_le(out, data_length, 4);
+
+	for (i = 0; i < count; i++)
+	{
+		double v = values[i];
+
+		if (format == 3)
+		{
+			float f = (float) v;
+			uint32_t u;
+
+			memcpy(&u, &f, sizeof(u));
+			put_le(out, u, 4);
+		}
+		else if (bits == 8)
+		{
+			long c = (long) floor(v * 128.0 + 128.5);
+
+			fputc((int) (c > 255 ? 255 : c < 0 ? 0 : c), out);
+		}
+		else
+		{
+			double scale = bits == 16 ? 32768.0 : bits == 24 ? 8388608.0 : 2147483648.0;
+			long long top = (long long) scale - 1;
+			long long sample = (long long) floor(v * scale + 0.5);
+
+			if (sample > top)
+				sample = top;
+			if (sample < -(long long) scale)
+				sample = -(long long) scale;
+			put_le(out, (unsigned long long) sample, bits / 8);
+		}
+	}
+
+	return fclose(out);
+}
+
+#define LEVEL_SAMPLES	4410	/* 0.1 seconds, five 20 ms windows */
+
+/* Fill values with a square wave of an 18 sample period, so a 20 ms
+   window (882 samples) holds a whole number of periods. */
+static void square_wave(double *values, long count, double amplitude, double offset)
+{
+	long i;
+
+	for (i = 0; i < count; i++)
+		values[i] = offset + ((i / 9) % 2 == 0 ? amplitude : -amplitude);
+}
+
+/* Measure samples start to end of name, checking the tape is left where it was. */
+static error_code measure_level(const char *name, long start, long end,
+				cecb_wav_level *level)
+{
+	cecb_path_id path;
+	error_code ec;
+	long sample, offset;
+
+	ec = _cecb_open(&path, (char *) name, FAM_READ | FAM_RAW);
+	if (ec != 0)
+		return ec;
+
+	sample = path->wav_current_sample;
+	offset = ftell(path->fd);
+	ec = _cecb_wav_level(path, start, end, 0.02, level);
+
+	if (sample != path->wav_current_sample || offset != ftell(path->fd))
+		ec = -1;
+
+	_cecb_close(path);
+
+	return ec;
+}
+
+/* A square wave's peak and RMS are its amplitude, and a steady one is
+   the same in every window, in each sample format. */
+void test_cecb_wav_level_square()
+{
+	static double values[LEVEL_SAMPLES];
+	const int formats[] = {1, 1, 1, 1, 3};
+	const int bits[] = {8, 16, 24, 32, 32};
+	cecb_wav_level level;
+	error_code ec;
+	int i;
+
+	square_wave(values, LEVEL_SAMPLES, 0.5, 0.0);
+
+	for (i = 0; i < 5; i++)
+	{
+		ec = write_level_wav("level.wav", formats[i], bits[i], values, LEVEL_SAMPLES);
+		ASSERT_EQUALS(0, ec);
+		ec = measure_level("level.wav", 0, LEVEL_SAMPLES, &level);
+		remove("level.wav");
+		ASSERT_EQUALS(0, ec);
+		ASSERT_EQUALS(LEVEL_SAMPLES, level.sample_count);
+		ASSERT_NEAR(0.5, level.peak_positive, 1e-6);
+		ASSERT_NEAR(-0.5, level.peak_negative, 1e-6);
+		ASSERT_NEAR(0.0, level.dc_offset, 1e-6);
+		ASSERT_NEAR(0.5, level.rms, 1e-6);
+		ASSERT_EQUALS(5, level.window_count);
+		ASSERT_NEAR(0.5, level.window_rms_min, 1e-6);
+		ASSERT_NEAR(0.5, level.window_rms_max, 1e-6);
+		ASSERT_EQUALS(0, level.clipped);
+		ASSERT_NEAR(-6.0206, _cecb_level_db(level.rms), 1e-3);
+	}
+}
+
+/* DC offset is reported on its own and left out of the RMS. */
+void test_cecb_wav_level_dc_offset()
+{
+	static double values[LEVEL_SAMPLES];
+	cecb_wav_level level;
+	error_code ec;
+
+	square_wave(values, LEVEL_SAMPLES, 0.25, 0.125);
+	ec = write_level_wav("level.wav", 1, 16, values, LEVEL_SAMPLES);
+	ASSERT_EQUALS(0, ec);
+	ec = measure_level("level.wav", 0, LEVEL_SAMPLES, &level);
+	remove("level.wav");
+	ASSERT_EQUALS(0, ec);
+	ASSERT_NEAR(0.125, level.dc_offset, 1e-4);
+	ASSERT_NEAR(0.25, level.rms, 1e-4);
+	ASSERT_NEAR(0.375, level.peak_positive, 1e-4);
+	ASSERT_NEAR(-0.125, level.peak_negative, 1e-4);
+}
+
+/* A level that drops shows in the window range, and only the
+   samples asked for are measured. */
+void test_cecb_wav_level_fade()
+{
+	static double values[LEVEL_SAMPLES];
+	cecb_wav_level level;
+	error_code ec;
+
+	square_wave(values, LEVEL_SAMPLES / 2, 0.5, 0.0);
+	square_wave(values + LEVEL_SAMPLES / 2, LEVEL_SAMPLES / 2, 0.125, 0.0);
+	ec = write_level_wav("level.wav", 1, 16, values, LEVEL_SAMPLES);
+	ASSERT_EQUALS(0, ec);
+
+	/* Four whole windows, the loud pair then the quiet pair. */
+	ec = measure_level("level.wav", 441, 441 + 4 * 882, &level);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(4 * 882, level.sample_count);
+	ASSERT_EQUALS(4, level.window_count);
+	ASSERT_NEAR(0.125, level.window_rms_min, 1e-4);
+	ASSERT_NEAR(0.5, level.window_rms_max, 1e-4);
+	ASSERT_NEAR(-18.06, _cecb_level_db(level.window_rms_min), 0.01);
+
+	/* Shorter than a window: the whole run is one window. */
+	ec = measure_level("level.wav", LEVEL_SAMPLES - 90, LEVEL_SAMPLES, &level);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(90, level.sample_count);
+	ASSERT_EQUALS(1, level.window_count);
+	ASSERT_NEAR(0.125, level.window_rms_max, 1e-4);
+	ASSERT_NEAR(0.125, level.peak_positive, 1e-4);
+
+	/* An end past the tape stops at the tape's end. */
+	ec = measure_level("level.wav", LEVEL_SAMPLES - 10, LONG_MAX, &level);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(10, level.sample_count);
+
+	/* No samples to measure. */
+	ec = measure_level("level.wav", 100, 100, &level);
+	ASSERT_EQUALS(EOS_IA, ec);
+	ec = measure_level("level.wav", LEVEL_SAMPLES, LONG_MAX, &level);
+	ASSERT_EQUALS(EOS_IA, ec);
+	remove("level.wav");
+}
+
+/* Samples at the ends of the format's range count as clipped. */
+void test_cecb_wav_level_clipped()
+{
+	static double values[LEVEL_SAMPLES];
+	const int bits[] = {8, 16, 24, 32};
+	cecb_wav_level level;
+	error_code ec;
+	int i;
+
+	for (i = 0; i < 4; i++)
+	{
+		square_wave(values, LEVEL_SAMPLES, 2.0, 0.0);
+		values[0] = 0.0;
+		ec = write_level_wav("level.wav", 1, bits[i], values, LEVEL_SAMPLES);
+		ASSERT_EQUALS(0, ec);
+		ec = measure_level("level.wav", 0, LEVEL_SAMPLES, &level);
+		remove("level.wav");
+		ASSERT_EQUALS(0, ec);
+		ASSERT_EQUALS(LEVEL_SAMPLES - 1, level.clipped);
+		ASSERT_NEAR(-1.0, level.peak_negative, 1e-9);
+		ASSERT_NEAR(0.0, _cecb_level_db(level.peak_negative), 1e-9);
+		ASSERT("positive peak just under full scale", level.peak_positive < 1.0 && level.peak_positive > 0.99);
+	}
+}
+
+/* Silence has no level. */
+void test_cecb_wav_level_silence()
+{
+	static double values[LEVEL_SAMPLES];
+	cecb_wav_level level;
+	error_code ec;
+
+	memset(values, 0, sizeof(values));
+	ec = write_level_wav("level.wav", 1, 16, values, LEVEL_SAMPLES);
+	ASSERT_EQUALS(0, ec);
+	ec = measure_level("level.wav", 0, LEVEL_SAMPLES, &level);
+	remove("level.wav");
+	ASSERT_EQUALS(0, ec);
+	ASSERT_NEAR(0.0, level.rms, 0.0);
+	ASSERT("silence is minus infinity", isinf(_cecb_level_db(level.rms)) && _cecb_level_db(level.rms) < 0);
+}
+
+/* Levels are only for WAV tapes. */
+void test_cecb_wav_level_cas()
+{
+	cecb_wav_level level;
+	cecb_path_id path;
+	error_code ec, level_ec;
+
+	ec = _cecb_bulkerase("level.cas", 0, 0, 0);
+	ASSERT_EQUALS(0, ec);
+	ec = _cecb_open(&path, "level.cas", FAM_READ | FAM_RAW);
+	ASSERT_EQUALS(0, ec);
+	level_ec = _cecb_wav_level(path, 0, 10, 0.02, &level);
+	_cecb_close(path);
+	remove("level.cas");
+	ASSERT_EQUALS(EOS_WT, level_ec);
+}
+
+/* Unsigned 8-bit silence is 128, both from bulkerase and the silence
+   written after a file. */
+void test_cecb_wav8_silence()
+{
+	unsigned char data[16];
+	cecb_path_id path;
+	error_code ec;
+	unsigned int size;
+	size_t count;
+	FILE *file;
+	int i;
+
+	ec = _cecb_bulkerase("silence8.wav", 44100, 8, 0.25);
+	ASSERT_EQUALS(0, ec);
+	file = fopen("silence8.wav", "rb");
+	ASSERT("open 8-bit tape", file != NULL);
+	fseek(file, 44, SEEK_SET);
+	count = fread(data, 1, sizeof(data), file);
+	fclose(file);
+	ASSERT_EQUALS(sizeof(data), count);
+	for (i = 0; i < (int) sizeof(data); i++)
+		ASSERT_EQUALS(128, data[i]);
+
+	ec = _cecb_create(&path, "silence8.wav,FILE", FAM_WRITE, 1, 255, 0, 0, 0);
+	ASSERT_EQUALS(0, ec);
+	size = test_string_size;
+	ec = _cecb_write(path, test_string, &size);
+	ASSERT_EQUALS(0, ec);
+	ec = _cecb_close(path);
+	ASSERT_EQUALS(0, ec);
+
+	file = fopen("silence8.wav", "rb");
+	ASSERT("reopen 8-bit tape", file != NULL);
+	fseek(file, -(long) sizeof(data), SEEK_END);
+	count = fread(data, 1, sizeof(data), file);
+	fclose(file);
+	remove("silence8.wav");
+	ASSERT_EQUALS(sizeof(data), count);
+	for (i = 0; i < (int) sizeof(data); i++)
+		ASSERT_EQUALS(128, data[i]);
+}
+
 /* State for writing the slow-tone tape below. */
 struct slow_tape
 {
@@ -1318,6 +1609,13 @@ int main()
 	RUN(test_cecb_cas_last_byte);
 	RUN(test_cecb_cas_append_keeps_bits);
 	RUN(test_cecb_cas_start_bit);
+	RUN(test_cecb_wav_level_square);
+	RUN(test_cecb_wav_level_dc_offset);
+	RUN(test_cecb_wav_level_fade);
+	RUN(test_cecb_wav_level_clipped);
+	RUN(test_cecb_wav_level_silence);
+	RUN(test_cecb_wav_level_cas);
+	RUN(test_cecb_wav8_silence);
 	RUN(test_cecb_wav_slow_tones);
 	RUN(test_cecb_rom_speed_limits);
 	RUN(test_cecb_rom_comparator);

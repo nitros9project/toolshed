@@ -389,6 +389,66 @@ void test_cecb_command_score()
 	remove("cecb_score_source");
 }
 
+/* Run leader on a new tape of bits per sample holding one file, and check
+   both leaders (before the header and the data blocks) have level. */
+static void check_leader_level(int bits, const char *level, const char *peak)
+{
+	static char output[8192];
+	const char contents[] = "level\r";
+	char *first, *second;
+	FILE *file;
+	size_t count;
+	int status;
+
+	remove("cecb_leader.wav");
+	file = fopen("cecb_leader_source", "wb");
+	ASSERT("create source", file != NULL);
+	count = fwrite(contents, 1, sizeof(contents) - 1, file);
+	fclose(file);
+	ASSERT_EQUALS(sizeof(contents) - 1, count);
+	ASSERT_EQUALS(0, _cecb_bulkerase("cecb_leader.wav", 44100, bits, 0.5));
+	status = system("../cecb/cecb copy -1a cecb_leader_source cecb_leader.wav,LEVEL > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+
+	status = run_command_timed("../cecb/cecb leader cecb_leader.wav", 20, output, sizeof(output));
+	remove("cecb_leader.wav");
+	remove("cecb_leader_source");
+	ASSERT_EQUALS(0, status);
+
+	first = strstr(output, level);
+	ASSERT("the first leader's level", first != NULL);
+	second = strstr(first + 1, peak);
+	ASSERT("the second leader's level", second != NULL);
+	ASSERT("both leaders found", strstr(output, "Block length 0.7142 seconds") != NULL);
+	ASSERT("the ratio", strstr(output, "Average ratio: 1.905\n") != NULL);
+	ASSERT("the high frequency",
+	       strstr(output, "max: 2100.0 Hz (21 samples), min: 2100.0 Hz (21 samples)\n") != NULL);
+	ASSERT("the low frequency",
+	       strstr(output, "max: 1102.5 Hz (40 samples), min: 1102.5 Hz (40 samples)\n") != NULL);
+}
+
+/* Leader shows the level of each leader. ToolShed writes a sine of
+   25500 of 32768 at 16 bits, a peak of -2.2 dBFS, and 110 of 128 at 8
+   bits, -1.3 dBFS. Its RMS is 3 dB under, and it is centred, with no
+   DC offset and its positive and negative halves alike. */
+void test_cecb_command_leader_level()
+{
+	check_leader_level(16,
+			   "Peak level: -2.2 dBFS (positive -2.2 dBFS, negative -2.2 dBFS)\n"
+			   "RMS level: -5.2 dBFS, crest factor: 3.0 dB\n"
+			   "RMS range: -5.2 dBFS to -5.2 dBFS over 35 windows of 20 ms\n"
+			   "DC offset: +0.00% of full scale\n"
+			   "Clipped samples: 0 of 31495\n",
+			   "Peak level: -2.2 dBFS");
+	check_leader_level(8,
+			   "Peak level: -1.3 dBFS (positive -1.3 dBFS, negative -1.3 dBFS)\n"
+			   "RMS level: -4.3 dBFS, crest factor: 3.0 dB\n"
+			   "RMS range: -4.3 dBFS to -4.3 dBFS over 35 windows of 20 ms\n"
+			   "DC offset: +0.00% of full scale\n"
+			   "Clipped samples: 0 of 31495\n",
+			   "Peak level: -1.3 dBFS");
+}
+
 int main()
 {
 	RUN(test_cecb_command_copy_basic_data);
@@ -399,6 +459,7 @@ int main()
 	RUN(test_cecb_command_dir_cut_tapes);
 	RUN(test_cecb_command_copy_out_of_tape);
 	RUN(test_cecb_command_score);
+	RUN(test_cecb_command_leader_level);
 
 	return TEST_REPORT();
 }

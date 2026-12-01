@@ -1690,7 +1690,7 @@ Copying a file from a cassette image to the host:
 
     leader <wavfile>
 
-This command looks for alternating frequencies with the aspect ratio specified in the cecb executive options. Statistics are provided for each block found.
+This command looks for alternating frequencies with the aspect ratio specified in the cecb executive options. Statistics are provided for each block found: its frequencies and its signal level.
 
 #### Options
 
@@ -1698,20 +1698,34 @@ This command looks for alternating frequencies with the aspect ratio specified i
 
 During preservation of CoCo cassette tapes, recovering data is essential. There are two known frequencies that are written. But due to a variety of factors the wave forms captured can be shifted in frequency. With this command, you can try different aspect ratios (and thresholds) to see if any leaders are found. You can then use the results to tune further data extraction attempts.
 
+A leader is a steady tone, so its level shows how well a tape was recorded and captured. Levels are in dBFS, decibels relative to the largest value the WAV file can hold, so 0 dBFS is full scale and quieter signals are negative.
+
+* **Peak level** is the largest sample, of either sign. The positive and negative peaks are also shown, as a lopsided wave can be read differently by the two halves of a zero crossing.
+* **RMS level** is the average power of the leader, with any DC offset left out. On this scale a full scale sine wave is -3.0 dBFS.
+* **Crest factor** is the peak level less the RMS level. A clean sine wave is 3.0 dB and a square wave 0.0 dB. Clipping lowers it; noise and spikes raise it.
+* **RMS range** is the quietest and loudest RMS level over 20 ms windows of the leader. A wide range means the level wavers, from dropouts or a stretched or poorly aligned tape.
+* **DC offset** is the average of the samples, as a percentage of full scale. A large offset moves the wave off the zero crossing threshold.
+* **Clipped samples** counts samples at the lowest or highest value the file can hold. Any at all mean the capture was too hot and the wave was flattened.
+
 #### Examples
 
     cecb -r1.5 -t0.25 leader file.wav
 
     Leader analysis. Find alternating frequencies.
-	Target ratio: 1.500000 (1.125000 - 1.875000)
+	Target ratio: 1.500 (1.125 - 1.875)
 
-	Block length 0.714172 seconds (71685-103180)
+	Block length 0.7142 seconds (71685-103180)
 	Zero crossing count: 515
-	Average ratio: 1.904762
-	High frequency average: 2100.0 Hz, max: 2100.0 Hz, min 2100.0 Hz
-	Low frequency average: 1102.5 Hz, max: 1102.5 Hz, min 1102.5 Hz
+	Average ratio: 1.905
+	High frequency average: 2100.0 Hz, max: 2100.0 Hz (21 samples), min: 2100.0 Hz (21 samples)
+	Low frequency average: 1102.5 Hz, max: 1102.5 Hz (40 samples), min: 1102.5 Hz (40 samples)
+	Peak level: -2.2 dBFS (positive -2.2 dBFS, negative -2.2 dBFS)
+	RMS level: -5.2 dBFS, crest factor: 3.0 dB
+	RMS range: -5.2 dBFS to -5.2 dBFS over 35 windows of 20 ms
+	DC offset: +0.00% of full scale
+	Clipped samples: 0 of 31495
 
-The numbers after block length are the start and end samples.
+The numbers after block length are the start and end samples. The numbers of samples after the highest and lowest frequencies are the lengths of those waves: a wave is a whole number of samples long, so a frequency can only change in the steps these show. At 44100 Hz, a 2100 Hz wave is 21 samples, and one sample more or less moves it by about 100 Hz.
 
 ---
 

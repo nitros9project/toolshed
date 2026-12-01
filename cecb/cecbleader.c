@@ -4,6 +4,7 @@
  * $Id$
  ********************************************************************/
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -17,14 +18,19 @@
 #define MAX(a,b) ((a) > (b) ? (a) : (b))
 #define MIN(a,b) ((a) < (b) ? (a) : (b))
 
+/* Length of the windows the leader's RMS level is taken over */
+#define LEVEL_WINDOW_SECONDS	0.02
+
 static int do_leader(char **argv, char *p);
-void print_stats(cecb_path_id path, long start_block, long count, long high_sum, long low_sum, long high_max, long high_min, long low_max, long low_min);
+static void print_level(cecb_path_id path, long start_block, long end_block);
+static void print_stats(cecb_path_id path, long start_block, long count, long high_sum, long low_sum, long high_max, long high_min, long low_max, long low_min);
 
 
 /* Help Message */
 static char const *const helpMessage[] = {
 	"Syntax: leader <wave file>\n",
-	"Usage:  Analyze and provide statistics on leaders found in WAV files.\n",
+	"Usage:  Analyze and provide statistics on leaders found in WAV files,\n",
+	"        including their frequencies and signal levels in dBFS.\n",
 	"Options:\n",
 	NULL
 };
@@ -117,8 +123,8 @@ static int do_leader(char **argv, char *p)
 
 		printf( "\nLeader analysis of %s.\n", p);
 		printf( "Find and report blocks of alternating frequencies.\n");
-		printf( "Target ratio: %f (%f - %f)\n", cecb_ratio, path->wav_ratio_low, path->wav_ratio_high);
-		printf( "Dead zone: %f\n\n", cecb_zero_adjust);
+		printf( "Target ratio: %.3f (%.3f - %.3f)\n", cecb_ratio, path->wav_ratio_low, path->wav_ratio_high);
+		printf( "Dead zone: %g\n\n", cecb_zero_adjust);
 	
 		if(path->tape_type == WAV)
 		{
@@ -194,14 +200,68 @@ static int do_leader(char **argv, char *p)
 	return ec;
 }
 
-void print_stats(cecb_path_id path, long start_block, long count, long high_sum, long low_sum, long high_max, long high_min, long low_max, long low_min)
+/* Longer waves are lower frequencies, so a wave's max is its min frequency. */
+static void print_stats(cecb_path_id path, long start_block, long count, long high_sum, long low_sum, long high_max, long high_min, long low_max, long low_min)
 {
-	printf( "Block length %f seconds (%ld-%ld)\n", (path->wav_crossings[0] - start_block) / (float)path->wav_sample_rate, start_block, path->wav_crossings[0] );
+	long end_block = MIN(path->wav_crossings[0], path->wav_total_samples);
+
+	double rate = path->wav_sample_rate;
+	double high_average = (double) high_sum / count, low_average = (double) low_sum / count;
+
+	/* One sample is 1/rate seconds, so four places (0.1 ms) is all a
+	   block length can claim at the usual rates. */
+	printf( "Block length %.4f seconds (%ld-%ld)\n", (end_block - start_block) / rate, start_block, end_block );
 	printf( "Zero crossing count: %ld\n", count);
-	printf( "Average ratio: %f\n", ((float)path->wav_sample_rate / ((float)high_sum / count)) / ((float)path->wav_sample_rate / ((float)low_sum / count)));
-	printf( "High frequency average: %.1f Hz, ", (float)path->wav_sample_rate / ((float)high_sum / count));
-	printf( "max: %.1f Hz, min %.1f Hz\n", (float)path->wav_sample_rate / high_min, (float)path->wav_sample_rate / high_max);
-	printf( "Low frequency average: %.1f Hz, ", (float)path->wav_sample_rate / ((float)low_sum / count));
-	printf( "max: %.1f Hz, min %.1f Hz\n", (float)path->wav_sample_rate / low_min, (float)path->wav_sample_rate / low_max);
+	printf( "Average ratio: %.3f\n", low_average / high_average);
+	/* A single wave is a whole number of samples long, so its length in
+	   samples shows how coarse its frequency is. */
+	printf( "High frequency average: %.1f Hz, ", rate / high_average);
+	printf( "max: %.1f Hz (%ld samples), min: %.1f Hz (%ld samples)\n", rate / high_min, high_min, rate / high_max, high_max);
+	printf( "Low frequency average: %.1f Hz, ", rate / low_average);
+	printf( "max: %.1f Hz (%ld samples), min: %.1f Hz (%ld samples)\n", rate / low_min, low_min, rate / low_max, low_max);
+	print_level(path, start_block, end_block);
 	printf( "\n");
+}
+
+/* Print a level in dB. Windows prints infinity its own way, so silence
+   is spelled out. */
+static void print_db(const char *before, double db, const char *after)
+{
+	if (isinf(db))
+		printf("%s-inf dB%s", before, after);
+	else if (db > -0.05 && db < 0.05)
+		printf("%s0.0 dB%s", before, after);	/* not -0.0 */
+	else
+		printf("%s%.1f dB%s", before, db, after);
+}
+
+static void print_level(cecb_path_id path, long start_block, long end_block)
+{
+	cecb_wav_level level;
+	double peak, peak_db, rms_db;
+
+	if (_cecb_wav_level(path, start_block, end_block, LEVEL_WINDOW_SECONDS, &level) != 0)
+	{
+		printf( "Level: not measured\n");
+		return;
+	}
+
+	peak = MAX(level.peak_positive, -level.peak_negative);
+	peak_db = _cecb_level_db(peak);
+	rms_db = _cecb_level_db(level.rms);
+
+	print_db("Peak level: ", peak_db, "FS");
+	print_db(" (positive ", _cecb_level_db(level.peak_positive), "FS");
+	print_db(", negative ", _cecb_level_db(level.peak_negative), "FS)\n");
+	print_db("RMS level: ", rms_db, "FS");
+	if (isinf(rms_db) || isinf(peak_db))
+		printf(", crest factor: none\n");
+	else
+		print_db(", crest factor: ", peak_db - rms_db, "\n");
+	print_db("RMS range: ", _cecb_level_db(level.window_rms_min), "FS");
+	print_db(" to ", _cecb_level_db(level.window_rms_max), "FS");
+	printf(" over %ld window%s of %.0f ms\n", level.window_count,
+	       level.window_count == 1 ? "" : "s", LEVEL_WINDOW_SECONDS * 1000);
+	printf( "DC offset: %+.2f%% of full scale\n", level.dc_offset * 100.0);
+	printf( "Clipped samples: %ld of %ld\n", level.clipped, level.sample_count);
 }
