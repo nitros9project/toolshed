@@ -65,6 +65,7 @@ ToolShed v2.7.0
   * [LIST](#list_cecb) - Display the contents of a file
   * [COPY](#copy_cecb) - Copy one or more files to a cassette container
   * [LEADER](#leader_cecb) - Analyse leader in a WAV file
+  * [SCORE](#score_cecb) - Grade a WAV capture by how surely a CoCo would load it
 * [ar2](#ar2)
 * [dis68](#dis68)
 * [lst2cmt](#lst2cmt) - Create MAME comment file
@@ -1711,6 +1712,55 @@ During preservation of CoCo cassette tapes, recovering data is essential. There 
 	Low frequency average: 1102.5 Hz, max: 1102.5 Hz, min 1102.5 Hz
 
 The numbers after block length are the start and end samples.
+
+---
+
+<h3 id="score_cecb">SCORE - Grade a WAV capture by how surely a CoCo would load it.</h3>
+
+#### Syntax and Scope
+
+    score {[<opts>]} <wavfile> {[<opts>]}
+
+This command reads each file on a WAV recording the way a Color Computer's own ROM would, and grades how surely a CoCo would load it.
+
+#### Options
+
+    -T<up>,<down> = The CoCo's input switches high above +up dBFS and
+                    low below -down dBFS. Default: -23,-35
+    -Tnone        = Switch at every zero crossing.
+    -H<dB>        = Instead, put the positive level this far under
+                    each file's typical half cycle peak.
+    -C<ms>        = Input coupling time constant. Default: 20
+    -v            = List every block.
+
+#### Description
+
+`cecb dir` and `cecb copy` decode a recording with ToolShed's own decoder, which finds data a CoCo cannot, and can miss data a CoCo can read. `score` instead uses a model of Color BASIC's cassette read routines: the input passes through the cassette port's AC coupling and comparator, is sampled on the ROM's 28-cycle polling loop at the CoCo's 0.894886 MHz clock, and is decoded by the ROM's sync (CASON) and block reader (GETBLK), with BASIC's own timing limits, in the order CLOADM calls them. The model was checked against Color BASIC 1.2 running in MAME, where it reads and fails at the same tape speeds, and against a real CoCo 1, where it named the blocks that failed on every load of five real captures.
+
+A recording with several files on it is read through once to find them, and each file is then graded on its own. Each is read from 16 start points, 5 ms apart, as loads on a real CoCo start at different points of a leader. For every bit, `score` measures how far the edge that ended its measurement was from the poll that splits a 1 from a 0 (one poll is 31.3 µs). The grade, from 0 to 100, is the lowest of:
+
+* reading: under 16 of 16 start points, at most 49, in proportion;
+* bit timing: 50 + 40 × m ÷ 3, where m is the worst bit's margin in polls. A CoCo 1 recorded directly gives about 3 polls, about 90; ideal audio about 4.8 polls, 100;
+* clipping: at most 95 if any sample clips.
+
+The tape score is its weakest file's. These weights are provisional.
+
+It also says whether the 1 bits or the 0 bits come closer to flipping, which shows whether the tones run slow or fast, and it tells a recording too quiet to switch a CoCo's input apart from one with no CoCo data at all.
+
+The default comparator levels, -23 and -35 dBFS, come from one CoCo 1 hearing the captures played as recorded through a Mac's headphone jack at volume -10.8 dB. The input needs a larger positive swing than negative. Another playback chain or volume moves these levels; set them with `-T`, or with `-H` relative to each file's own level.
+
+#### Examples
+
+    cecb score "Radio Ball.wav"
+
+    Radio Ball.wav: 2 files.
+    The input switches at -23.0 dBFS on positive swings and -35.0 dBFS on negative ones.
+
+          at     file      type  reads  worst bit       typ pk  score  limited by
+        0:00  TYPE       0    16/16   40.9 us 1.31p   -6.5    67  bit timing: 1 bits near the split (slow)
+        0:04  TYPE       0    16/16   45.4 us 1.45p   -6.2    69  bit timing: 1 bits near the split (slow)
+
+    Tape score: 67 (its weakest file, TYPE     at 0:00). 2 of 2 files read from every start.
 
 ---
 

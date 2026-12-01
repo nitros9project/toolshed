@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <limits.h>
+#include <math.h>
+#include <cecbrom.h>
 
 static unsigned int int4le(const unsigned char *p)
 {
@@ -1081,6 +1083,214 @@ void test_cecb_wav_slow_tones()
 	remove("slowtone.wav");
 }
 
+/* Ideal cassette audio for the model of the ROM's read routines: one
+   sine cycle a bit, 1 bits at 2100 Hz and 0 bits at 1100 Hz times speed,
+   as a CoCo writes them; every weak_every'th cycle in a data block can
+   have its positive (polarity 1) or negative (-1) half at weak_level. */
+struct rom_tape
+{
+	float *s;
+	size_t n, cap;
+	double speed, weak_level;
+	int weak_every, weak_polarity, in_data;
+	long cycles;
+};
+
+static void rom_push(struct rom_tape *t, float v)
+{
+	if (t->n == t->cap)
+	{
+		t->cap = t->cap ? t->cap * 2 : 65536;
+		t->s = realloc(t->s, t->cap * sizeof(*t->s));
+	}
+	t->s[t->n++] = v;
+}
+
+static void rom_cycle(struct rom_tape *t, double hz)
+{
+	size_t i, n = (size_t)(48000 / (hz * t->speed) + 0.5);
+	double pos = 0.5, neg = 0.5, v;
+
+	if (t->weak_every > 0 && t->in_data && ++t->cycles % t->weak_every == 0)
+	{
+		if (t->weak_polarity > 0)
+			pos = t->weak_level;
+		else
+			neg = t->weak_level;
+	}
+	for (i = 0; i < n; i++)
+	{
+		v = sin(2 * 3.14159265358979323846 * (double)i / (double)n);
+		rom_push(t, (float)((v >= 0 ? pos : neg) * v));
+	}
+}
+
+static void rom_byte(struct rom_tape *t, int b)
+{
+	int i;
+
+	for (i = 0; i < 8; i++, b >>= 1)
+		rom_cycle(t, b & 1 ? 2100 : 1100);
+}
+
+static void rom_block(struct rom_tape *t, int type, const unsigned char *data, int len)
+{
+	int i, sum = type + len;
+
+	rom_byte(t, 0x55);
+	rom_byte(t, 0x3C);
+	rom_byte(t, type);
+	rom_byte(t, len);
+	for (i = 0; i < len; i++)
+	{
+		rom_byte(t, data[i]);
+		sum += data[i];
+	}
+	rom_byte(t, sum & 0xFF);
+	rom_byte(t, 0x55);
+}
+
+/* A 255-byte machine-language file as CSAVEM writes it. */
+static void rom_file(struct rom_tape *t)
+{
+	unsigned char header[15] = "TEST    \x02\x00\x00\x12\x00\x12\x00";
+	unsigned char data[255];
+	int i;
+
+	for (i = 0; i < 255; i++)
+		data[i] = (unsigned char)i;
+	for (i = 0; i < 48000 * 0.6; i++)
+		rom_push(t, 0);
+	for (i = 0; i < 128; i++)
+		rom_byte(t, 0x55);
+	rom_block(t, 0, header, 15);
+	for (i = 0; i < 48000 * 0.6; i++)
+		rom_push(t, 0);
+	for (i = 0; i < 128; i++)
+		rom_byte(t, 0x55);
+	t->in_data = 1;
+	rom_block(t, 1, data, 255);
+	t->in_data = 0;
+	rom_block(t, 0xFF, NULL, 0);
+	for (i = 0; i < 48000 * 0.3; i++)
+		rom_push(t, 0);
+}
+
+/* Does the model read the whole file, every checksum good? */
+static int rom_reads(struct rom_tape *t, double up_db, double down_db, double start)
+{
+	cecb_rom_options o;
+	cecb_rom_result *r = malloc(sizeof(*r));
+	int ok, i;
+
+	_cecb_rom_default_options(&o);
+	o.start_s = start;
+	if (up_db != 0)
+	{
+		o.threshold_up = pow(10, up_db / 20);
+		o.threshold_down = pow(10, down_db / 20);
+	}
+	ok = _cecb_rom_decode(t->s, t->n, 48000, &o, r) == 0 && r->nblocks == 3;
+	for (i = 0; ok && i < 3; i++)
+		ok = r->blocks[i].err == 0;
+	ok = ok && r->blocks[2].type == 0xFF && r->blocks[1].data[200] == 200;
+	free(r);
+	return ok;
+}
+
+static int rom_reads_at(double speed, double start)
+{
+	struct rom_tape t = {0};
+	int ok;
+
+	t.speed = speed;
+	rom_file(&t);
+	ok = rom_reads(&t, 0, 0, start);
+	free(t.s);
+	return ok;
+}
+
+/* The model reads ideal audio where the real ROM does. In MAME, Color
+   BASIC 1.2 read it at tape speeds of 0.75 and 1.25 and failed at 0.74
+   and 1.27, whatever the start point. */
+void test_cecb_rom_speed_limits()
+{
+	cecb_rom_options o;
+	cecb_rom_result *r = malloc(sizeof(*r));
+	struct rom_tape t = {0};
+	int k;
+
+	t.speed = 1.0;
+	rom_file(&t);
+	_cecb_rom_default_options(&o);
+	ASSERT_EQUALS(0, _cecb_rom_decode(t.s, t.n, 48000, &o, r));
+	ASSERT_EQUALS(3, r->nblocks);
+	ASSERT_MEM_EQUALS("TEST    ", (char *) r->blocks[0].data, 8);
+	ASSERT_EQUALS(8 * (15 + 255 + 3 * 3), r->bits);
+	ASSERT("ideal audio has nearly five polls of margin", r->min_margin_us > 4.5 * _cecb_rom_poll_us(&o));
+	free(t.s);
+	free(r);
+
+	for (k = 0; k < 4; k++)
+	{
+		ASSERT("reads at 0.75", rom_reads_at(0.75, k * 0.00125));
+		ASSERT("reads at 1.25", rom_reads_at(1.25, k * 0.00125));
+		ASSERT("fails at 0.74", !rom_reads_at(0.74, k * 0.00125));
+		ASSERT("fails at 1.27", !rom_reads_at(1.27, k * 0.00125));
+	}
+}
+
+static int rom_reads_weak(int polarity, double level_db)
+{
+	struct rom_tape t = {0};
+	int ok;
+
+	t.speed = 1.0;
+	t.weak_every = 40;
+	t.weak_polarity = polarity;
+	t.weak_level = pow(10, level_db / 20);
+	rom_file(&t);
+	ok = rom_reads(&t, -21, -33, 0);
+	free(t.s);
+	return ok;
+}
+
+/* The comparator, at the levels probed on a real CoCo 1 for single weak
+   half cycles: positive halves must reach -21 dBFS, negative -33. */
+void test_cecb_rom_comparator()
+{
+	struct rom_tape t = {0};
+
+	ASSERT("weak positive halves at -20", rom_reads_weak(1, -20));
+	ASSERT("too weak at -22", !rom_reads_weak(1, -22));
+	ASSERT("weak negative halves at -32", rom_reads_weak(-1, -32));
+	ASSERT("too weak at -34", !rom_reads_weak(-1, -34));
+
+	/* With no comparator, weak halves don't matter. */
+	t.speed = 1.0;
+	t.weak_every = 40;
+	t.weak_polarity = 1;
+	t.weak_level = pow(10, -40.0 / 20);
+	rom_file(&t);
+	ASSERT("no comparator", rom_reads(&t, 0, 0, 0));
+	free(t.s);
+}
+
+/* Silence holds no blocks. */
+void test_cecb_rom_silence()
+{
+	cecb_rom_options o;
+	cecb_rom_result *r = malloc(sizeof(*r));
+	float *z = calloc(48000 * 2, sizeof(*z));
+
+	_cecb_rom_default_options(&o);
+	ASSERT_EQUALS(0, _cecb_rom_decode(z, 48000 * 2, 48000, &o, r));
+	ASSERT_EQUALS(0, r->nblocks);
+	ASSERT("not ended", r->status != CECB_ROM_ENDED);
+	free(z);
+	free(r);
+}
+
 int main()
 {
 	remove("test.c10");
@@ -1109,6 +1319,9 @@ int main()
 	RUN(test_cecb_cas_append_keeps_bits);
 	RUN(test_cecb_cas_start_bit);
 	RUN(test_cecb_wav_slow_tones);
+	RUN(test_cecb_rom_speed_limits);
+	RUN(test_cecb_rom_comparator);
+	RUN(test_cecb_rom_silence);
 
 	return TEST_REPORT();
 }

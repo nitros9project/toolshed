@@ -340,6 +340,55 @@ void test_cecb_command_copy_out_of_tape()
 	remove("cecb_out_source");
 }
 
+/* score grades the files on a tape that cecb itself writes, and says when
+   a tape holds no CoCo file at all. */
+void test_cecb_command_score()
+{
+	char output[4096];
+	const int bits[] = {8, 16};
+	FILE *fp;
+	int status, i;
+
+	fp = fopen("cecb_score_source", "wb");
+	ASSERT("create a source", fp != NULL);
+	fputs("10 PRINT \"HELLO\"\r", fp);
+	fclose(fp);
+
+	for (i = 0; i < 2; i++)
+	{
+		remove("cecb_score.wav");
+		ASSERT_EQUALS(0, _cecb_bulkerase("cecb_score.wav", 44100, bits[i], 0.5));
+		status = system("../cecb/cecb copy -0a cecb_score_source cecb_score.wav,FIRST > /dev/null 2>&1");
+		ASSERT_EQUALS(0, status);
+		status = system("../cecb/cecb copy -0a cecb_score_source cecb_score.wav,SECOND > /dev/null 2>&1");
+		ASSERT_EQUALS(0, status);
+
+		status = run_command_timed("../cecb/cecb score cecb_score.wav", 60, output, sizeof(output));
+		ASSERT_EQUALS(0, status);
+		test_text_output(output);
+		ASSERT("two files", strstr(output, "cecb_score.wav: 2 files.") != NULL);
+		ASSERT("the first", strstr(output, "  FIRST      0    16/16") != NULL);
+		ASSERT("the second", strstr(output, "  SECOND     0    16/16") != NULL);
+		ASSERT("the tape", strstr(output, "Tape score: 100 ") != NULL);
+		ASSERT("both read", strstr(output, "2 of 2 files read from every start") != NULL);
+	}
+
+	/* Silence: no CoCo file. */
+	remove("cecb_score.wav");
+	ASSERT_EQUALS(0, _cecb_bulkerase("cecb_score.wav", 44100, 16, 2.0));
+	status = run_command_timed("../cecb/cecb score cecb_score.wav", 60, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	test_text_output(output);
+	ASSERT("no file", strstr(output, "no CoCo file") != NULL);
+
+	/* A missing file is an error. */
+	status = run_command_timed("../cecb/cecb score cecb_score_missing.wav", 60, output, sizeof(output));
+	ASSERT("missing file", status != 0);
+
+	remove("cecb_score.wav");
+	remove("cecb_score_source");
+}
+
 int main()
 {
 	RUN(test_cecb_command_copy_basic_data);
@@ -349,6 +398,7 @@ int main()
 	RUN(test_cecb_command_copy_detokenize_disk_basic);
 	RUN(test_cecb_command_dir_cut_tapes);
 	RUN(test_cecb_command_copy_out_of_tape);
+	RUN(test_cecb_command_score);
 
 	return TEST_REPORT();
 }
