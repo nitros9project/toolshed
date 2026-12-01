@@ -87,7 +87,7 @@ error_code _cecb_bulkerase(char *path, int sample_rate, int bits_per_sample,
 	for (i = 0; i < silent_samples_count; i++)
 	{
 		if (bits_per_sample == 8)
-			fwrite_le_char(127, nativepath->fd);
+			fwrite_le_char(128, nativepath->fd);	/* 8-bit silence */
 		else
 		{
 			for(int j=0; j<bytes_per_sample; j++)
