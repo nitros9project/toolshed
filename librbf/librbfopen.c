@@ -134,14 +134,18 @@ error_code _os9_create(os9_path_id * path, char *pathlist, int mode,
 			 */
 
 			_os9_close(parent_path);
+			free(filename);
 
 			ec = _os9_delete(pathlist);
 
 			if (ec == 0)
 			{
-				free(filename);
 				goto aa;
 			}
+
+			/* parent_path is closed, so don't fall into the code below
+			 * that closes it again. */
+			return ec;
 		}
 
 		if (ec != 0)

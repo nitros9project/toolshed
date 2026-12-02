@@ -685,6 +685,81 @@ void test_os9_delete_directory()
 	ASSERT_EQUALS(ec, 0);
 }
 
+/* Creating a file over a directory must fail cleanly.  _os9_create closed
+ * the parent directory, failed to delete the directory, then closed the
+ * parent a second time (a use after free). */
+void test_os9_create_over_directory()
+{
+	os9_path_id p;
+
+	ASSERT_EC(0, _os9_makdir("test.dsk,create_over_dir"));
+	ASSERT_EC(EOS_IC, _os9_create(&p, "test.dsk,create_over_dir",
+				     FAM_WRITE, FAP_READ | FAP_WRITE));
+
+	/* The directory is still there. */
+	ASSERT_EC(0, _os9_open(&p, "test.dsk,create_over_dir", FAM_DIR | FAM_READ));
+	ASSERT_EC(0, _os9_close(p));
+	ASSERT_EC(0, _os9_delete_directory("test.dsk,create_over_dir"));
+}
+
+/* Change a directory's attributes through the raw image, because a path
+ * opened for writing can't be had on a directory that lacks FAP_WRITE. */
+static error_code set_os9_dir_attr(char *image, char *pathlist, int set, int clear)
+{
+	os9_path_id p;
+	fd_stats fd;
+	int fd_lsn;
+	error_code ec = _os9_open(&p, pathlist, FAM_DIR | FAM_READ);
+
+	if (ec != 0)
+		return ec;
+	fd_lsn = p->pl_fd_lsn;
+	_os9_close(p);
+
+	ec = _os9_open(&p, image, FAM_READ | FAM_WRITE);
+	if (ec != 0)
+		return ec;
+	ec = _os9_lsn_get(p, fd_lsn, 0, &fd, sizeof(fd));
+	if (ec == 0)
+	{
+		fd.fd_att = (fd.fd_att | set) & ~clear;
+		ec = _os9_lsn_put(p, fd_lsn, 0, &fd, sizeof(fd));
+	}
+	_os9_close(p);
+	return ec;
+}
+
+/* A directory that can't be written can't be emptied.  _os9_delete_directory
+ * ignored the failure, reopened the directory for writing, and used the path
+ * that the failed open had freed. */
+void test_os9_delete_unwritable_directory()
+{
+	os9_path_id p;
+	u_int size = 2;
+
+	ASSERT_EC(0, _os9_makdir("test.dsk,locked_dir"));
+	ASSERT_EC(0, _os9_create(&p, "test.dsk,locked_dir/file",
+				 FAM_WRITE, FAP_READ | FAP_WRITE));
+	ASSERT_EC(0, _os9_write(p, "hi", &size));
+	ASSERT_EC(0, _os9_close(p));
+
+	ASSERT_EC(0, set_os9_dir_attr("test.dsk,@", "test.dsk,locked_dir", 0, FAP_WRITE));
+	ASSERT_EC(EOS_FNA, _os9_delete_directory("test.dsk,locked_dir"));
+
+	/* The file in it was not lost. */
+	ASSERT_EC(0, _os9_open(&p, "test.dsk,locked_dir/file", FAM_READ));
+	ASSERT_EC(0, _os9_close(p));
+
+	/* Writable again, a subdirectory and all go. */
+	ASSERT_EC(0, set_os9_dir_attr("test.dsk,@", "test.dsk,locked_dir", FAP_WRITE, 0));
+	ASSERT_EC(0, _os9_makdir("test.dsk,locked_dir/sub"));
+	ASSERT_EC(0, _os9_create(&p, "test.dsk,locked_dir/sub/file",
+				 FAM_WRITE, FAP_READ | FAP_WRITE));
+	ASSERT_EC(0, _os9_close(p));
+	ASSERT_EC(0, _os9_delete_directory("test.dsk,locked_dir"));
+	ASSERT_EC(EOS_PNNF, _os9_open(&p, "test.dsk,locked_dir", FAM_DIR | FAM_READ));
+}
+
 void test_os9_rename()
 {
 	error_code ec;
@@ -3108,6 +3183,8 @@ int main()
 	RUN(test_os9_delete_write_only_file);
 	RUN(test_os9_makdir);
 	RUN(test_os9_delete_directory);
+	RUN(test_os9_create_over_directory);
+	RUN(test_os9_delete_unwritable_directory);
 	RUN(test_os9_rename);
 	RUN(test_os9_ss_calls);
 	RUN(test_os9_gs_calls);
