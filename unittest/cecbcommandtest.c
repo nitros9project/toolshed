@@ -373,6 +373,20 @@ void test_cecb_command_score()
 		ASSERT("both read", strstr(output, "2 of 2 files read from every start") != NULL);
 	}
 
+	/* A preset adds each file's playback window. */
+	status = run_command_timed("../cecb/cecb score -Pcoco2 cecb_score.wav", 60, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	test_text_output(output);
+	ASSERT("the machine", strstr(output, "Model: the CoCo 2, played through a Mac's headphone jack at volume 0.0 dB.") != NULL);
+	ASSERT("a window column", strstr(output, "window") != NULL);
+	ASSERT("still read", strstr(output, "2 of 2 files read from every start") != NULL);
+	status = run_command_timed("../cecb/cecb score -P coco1 cecb_score.wav", 60, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	test_text_output(output);
+	ASSERT("the CoCo 1", strstr(output, "Model: the CoCo 1, played through a Mac's headphone jack at volume -10.8 dB.") != NULL);
+	status = run_command_timed("../cecb/cecb score -Pcoco9 cecb_score.wav", 60, output, sizeof(output));
+	ASSERT("an unknown machine", status != 0);
+
 	/* Silence: no CoCo file. */
 	remove("cecb_score.wav");
 	ASSERT_EQUALS(0, _cecb_bulkerase("cecb_score.wav", 44100, 16, 2.0));

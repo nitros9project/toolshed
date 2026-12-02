@@ -1745,6 +1745,8 @@ This command reads each file on a WAV recording the way a Color Computer's own R
     -H<dB>        = Instead, put the positive level this far under
                     each file's typical half cycle peak.
     -C<ms>        = Input coupling time constant. Default: 20
+    -P<machine>   = coco1 or coco2: the input levels measured on one
+                    of each, and the levels at which each file reads.
     -v            = List every block.
 
 #### Description
@@ -1763,6 +1765,8 @@ It also says whether the 1 bits or the 0 bits come closer to flipping, which sho
 
 The default comparator levels, -23 and -35 dBFS, come from one CoCo 1 hearing the captures played as recorded through a Mac's headphone jack at volume -10.8 dB. The input needs a larger positive swing than negative. Another playback chain or volume moves these levels; set them with `-T`, or with `-H` relative to each file's own level.
 
+`-Pcoco1` and `-Pcoco2` use the levels measured on one CoCo 1 and one CoCo 2 (Color BASIC 1.2, Extended Color BASIC 1.1), and add each file's playback window: the file is turned down and up, -24 to +12 dB in 1 dB steps, read from two start points at each, and `score` reports the gains, in dB from as recorded, at which that machine reads it. The CoCo 1's levels (-23 and -35 dBFS, the default) are for files played through a Mac's headphone jack at volume -10.8 dB. The CoCo 2's input needs about 11 dB more, so its levels (-22 and -26 dBFS) are for the same jack at full volume. They predicted which blocks failed when that CoCo 2 loaded seven real captures, but not a further oddity of its input: it also failed on clean, synthetic tones in a band of levels louder than the ones it read. `-T` overrides a preset's levels.
+
 #### Examples
 
     cecb score "Radio Ball.wav"
@@ -1775,6 +1779,20 @@ The default comparator levels, -23 and -35 dBFS, come from one CoCo 1 hearing th
         0:04  TYPE       0    16/16   45.4 us 1.45p   -6.2    69  bit timing: 1 bits near the split (slow)
 
     Tape score: 67 (its weakest file, TYPE     at 0:00). 2 of 2 files read from every start.
+
+    cecb score -Pcoco2 "Radio Ball.wav"
+
+    Radio Ball.wav: 2 files.
+    The input switches at -22.0 dBFS on positive swings and -26.0 dBFS on negative ones.
+
+    Model: the CoCo 2, played through a Mac's headphone jack at volume 0.0 dB.
+    Window: the gains, in dB from as recorded (scanned -24 to +12), at which it reads.
+
+          at     file      type  reads  worst bit       typ pk  score  window            limited by
+        0:00  TYPE       0    16/16   41.8 us 1.34p   -6.5    68  -5..>=+12         bit timing: 1 bits near the split (slow)
+        0:04  TYPE       0    16/16   45.5 us 1.45p   -6.2    69  -1..>=+12         bit timing: 1 bits near the split (slow)
+
+    Tape score: 68 (its weakest file, TYPE     at 0:00). 2 of 2 files read from every start.
 
 ---
 

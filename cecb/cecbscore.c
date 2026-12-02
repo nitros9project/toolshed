@@ -34,6 +34,13 @@ static double comp_up_dbfs = COMP_UP_DBFS, comp_down_dbfs = COMP_DOWN_DBFS;
 static double headroom_db;	/* -H: 0 means use the absolute levels */
 static double coupling_ms = 20;
 
+/* -P: one of the machines measured, and the playback its levels belong to:
+   files played through a Mac's headphone jack at this volume. */
+static const char *preset_label;
+static double preset_volume;
+#define WINDOW_LO	-24	/* the playback window scan, dB from as recorded */
+#define WINDOW_HI	12
+
 static char const *const helpMessage[] = {
 	"Syntax: score {[<opts>]} <wave file> {[<opts>]}\n",
 	"Usage:  Grade a WAV capture by how surely a CoCo would load it.\n",
@@ -44,6 +51,8 @@ static char const *const helpMessage[] = {
 	"     -H<dB>        = Instead, put the positive level this far under\n",
 	"                     each file's typical half cycle peak.\n",
 	"     -C<ms>        = Input coupling time constant. Default: 20\n",
+	"     -P<machine>   = coco1 or coco2: the input levels measured on one\n",
+	"                     of each, and the levels at which each file reads.\n",
 	"     -v            = List every block.\n",
 	"\n",
 	"     A value can also be the next argument, as in -T -23,-35.\n",
@@ -64,6 +73,9 @@ typedef struct
 	long clipped;
 	double score;
 	const char *why;
+	/* With -P: the gains, dB from as recorded, at which it reads */
+	int win_scanned, win_n;
+	int win_lo[8], win_hi[8];
 } file_score;
 
 static int do_score(char *file);
@@ -101,6 +113,7 @@ int cecbscore(int argc, char *argv[])
 			case 'T':
 			case 'H':
 			case 'C':
+			case 'P':
 				/* The value follows, or is the next argument. */
 				value = p + 1;
 				if (*value == '\0')
@@ -125,6 +138,24 @@ int cecbscore(int argc, char *argv[])
 				}
 				else if (*p == 'H')
 					headroom_db = strtod(value, NULL);
+				else if (*p == 'P')
+				{
+					if (strcmp(value, "coco1") == 0)
+					{
+						preset_label = "CoCo 1";
+						preset_volume = -10.8;
+					}
+					else if (strcmp(value, "coco2") == 0)
+					{
+						preset_label = "CoCo 2";
+						preset_volume = 0;
+					}
+					else
+					{
+						fprintf(stderr, "%s: -P takes coco1 or coco2\n", argv[0]);
+						return EOS_IA;
+					}
+				}
 				else
 					coupling_ms = strtod(value, NULL);
 				p = value + strlen(value) - 1;	/* the value is used up */
@@ -137,6 +168,21 @@ int cecbscore(int argc, char *argv[])
 		}
 	}
 
+	/* A preset sets the levels that -T didn't. */
+	if (preset_label != NULL && !comp_given && headroom_db <= 0)
+	{
+		if (strcmp(preset_label, "CoCo 2") == 0)
+		{
+			comp_up_dbfs = -22;
+			comp_down_dbfs = -26;
+		}
+		else
+		{
+			comp_up_dbfs = COMP_UP_DBFS;
+			comp_down_dbfs = COMP_DOWN_DBFS;
+		}
+	}
+
 	/* walk command line for files */
 	for (i = 1; i < argc; i++)
 	{
@@ -145,7 +191,7 @@ int cecbscore(int argc, char *argv[])
 			/* skip an option's value given as the next argument */
 			char last = argv[i][strlen(argv[i]) - 1];
 
-			if ((last == 'T' || last == 'H' || last == 'C') && i + 1 < argc)
+			if ((last == 'T' || last == 'H' || last == 'C' || last == 'P') && i + 1 < argc)
 				i++;
 			continue;
 		}
@@ -279,6 +325,110 @@ static void rate(file_score *f, double poll)
 	}
 }
 
+/* The model's options. typical_db is the audio's typical half cycle peak,
+   for -H; off switches at every zero crossing. *up_db and *down_db get the
+   comparator levels used (0: none). */
+static void model_options(cecb_rom_options *o, double typical_db, int off,
+			  double *up_db, double *down_db)
+{
+	_cecb_rom_default_options(o);
+	o->coupling_s = coupling_ms / 1000;
+	*up_db = *down_db = 0;
+	if (off)
+		return;
+	if (headroom_db > 0 && !comp_given)
+	{
+		*up_db = typical_db - headroom_db;
+		*down_db = *up_db - COMP_SPLIT_DB;
+	}
+	else
+	{
+		*up_db = comp_up_dbfs;
+		*down_db = comp_down_dbfs;
+	}
+	o->threshold_up = pow(10, *up_db / 20);
+	o->threshold_down = pow(10, *down_db / 20);
+}
+
+/* With -P: the gains, in dB from as recorded, at which the model reads
+   the file, turning it down and up in 1 dB steps and reading from two
+   start points at each. */
+static void scan_window(const float *s, size_t frames, double rate_hz, int off,
+			file_score *f, cecb_rom_result *r)
+{
+	static const double starts[] = { 0, 0.0023 };
+	cecb_rom_options o;
+	double gain, up, down;
+	float *tmp;
+	size_t i;
+	int g, k, ok, in = 0;
+
+	f->win_scanned = 1;
+	f->win_n = 0;
+	tmp = malloc((frames ? frames : 1) * sizeof *tmp);
+	if (tmp == NULL)
+		return;
+	for (g = WINDOW_LO; g <= WINDOW_HI; g++)
+	{
+		gain = pow(10, g / 20.0);
+		for (i = 0; i < frames; i++)
+			tmp[i] = (float)(s[i] * gain);
+		model_options(&o, f->typical_db + g, off, &up, &down);
+		ok = 1;
+		for (k = 0; ok && k < 2; k++)
+		{
+			o.start_s = starts[k];
+			ok = _cecb_rom_decode(tmp, frames, rate_hz, &o, r) == 0 && read_whole(r);
+		}
+		if (ok && !in && f->win_n < 8)
+		{
+			f->win_lo[f->win_n] = f->win_hi[f->win_n] = g;
+			f->win_n++;
+			in = 1;
+		}
+		else if (ok && in)
+			f->win_hi[f->win_n - 1] = g;
+		else
+			in = 0;
+	}
+	free(tmp);
+}
+
+/* The window as text, like "-6..+3, +8..+12"; an end at the scan's limit
+   is open. */
+static void window_text(const file_score *f, char *buf, size_t len)
+{
+	size_t n = 0;
+	int i;
+
+	if (f->win_n == 0)
+	{
+		snprintf(buf, len, "none");
+		return;
+	}
+	buf[0] = '\0';
+	for (i = 0; i < f->win_n && n < len; i++)
+	{
+		char lo[8], hi[8];
+
+		snprintf(lo, sizeof lo, f->win_lo[i] == WINDOW_LO ? "<=%+d" : "%+d", f->win_lo[i]);
+		snprintf(hi, sizeof hi, f->win_hi[i] == WINDOW_HI ? ">=%+d" : "%+d", f->win_hi[i]);
+		n += (size_t)snprintf(buf + n, len - n, "%s%s..%s", i ? ", " : "", lo, hi);
+	}
+}
+
+static void print_window(const file_score *f)
+{
+	char wt[96];
+
+	if (!f->win_scanned)
+		return;
+	window_text(f, wt, sizeof wt);
+	printf("On the %s (played through a Mac's headphone jack at volume %.1f dB), it reads\n"
+	       "when played at %s dB from as recorded (scanned %+d to %+d dB).\n",
+	       preset_label, preset_volume, wt, WINDOW_LO, WINDOW_HI);
+}
+
 /* Run the model on one file's stretch of audio from every start point.
    *shown gets the first start that failed, or else the first. */
 static void score_file(const float *s, size_t frames, double rate_hz, int off,
@@ -292,24 +442,8 @@ static void score_file(const float *s, size_t frames, double rate_hz, int off,
 	memset(f, 0, sizeof *f);
 	f->type = -1;
 	f->worst = f->worst1 = f->worst0 = f->p01 = 1e9;
-	_cecb_rom_default_options(&o);
-	o.coupling_s = coupling_ms / 1000;
 	f->typical_db = to_db(typical_peak(s, frames));
-	if (!off)
-	{
-		if (headroom_db > 0 && !comp_given)
-		{
-			f->up_db = f->typical_db - headroom_db;
-			f->down_db = f->up_db - COMP_SPLIT_DB;
-		}
-		else
-		{
-			f->up_db = comp_up_dbfs;
-			f->down_db = comp_down_dbfs;
-		}
-		o.threshold_up = pow(10, f->up_db / 20);
-		o.threshold_down = pow(10, f->down_db / 20);
-	}
+	model_options(&o, f->typical_db, off, &f->up_db, &f->down_db);
 	for (i = 0; i < frames; i++)
 		if (fabs(s[i]) >= 0.999)
 			f->clipped++;
@@ -477,6 +611,8 @@ static int do_score(char *file)
 		if (b > frames)
 			b = frames;
 		score_file(s + a, b - a, rate_hz, comp_off, &files[i], r, shown, &shown_k);
+		if (preset_label != NULL)
+			scan_window(s + a, b - a, rate_hz, comp_off, &files[i], r);
 		if (files[i].good == STARTS)
 			nfull++;
 		if (worst_i < 0 || files[i].score < files[worst_i].score)
@@ -495,6 +631,7 @@ static int do_score(char *file)
 				       "switching level of %.1f dBFS, so a CoCo reads nothing. Its typical\n"
 				       "half cycle peaks at %.1f dBFS; played louder, %d of %d starts read it.\n",
 				       file, files[i].up_db, files[i].typical_db, plain.good, STARTS);
+				print_window(&files[i]);
 				continue;
 			}
 		}
@@ -502,7 +639,10 @@ static int do_score(char *file)
 			printf("%s: no CoCo file; the ROM never read a block with a good checksum.\n",
 			       file);
 		else
+		{
 			print_detail(file, &files[i], shown, shown_k, poll);
+			print_window(&files[i]);
+		}
 	}
 
 	if (nfiles > 1)
@@ -516,7 +656,12 @@ static int do_score(char *file)
 		else
 			printf("The input switches at %.1f dBFS on positive swings and %.1f dBFS on negative ones.\n\n",
 			       comp_up_dbfs, comp_down_dbfs);
-		printf("      at     file      type  reads  worst bit       typ pk  score  limited by\n");
+		if (preset_label != NULL)
+			printf("Model: the %s, played through a Mac's headphone jack at volume %.1f dB.\n"
+			       "Window: the gains, in dB from as recorded (scanned %+d to %+d), at which it reads.\n\n",
+			       preset_label, preset_volume, WINDOW_LO, WINDOW_HI);
+		printf("      at     file      type  reads  worst bit       typ pk  score  %slimited by\n",
+		       preset_label != NULL ? "window            " : "");
 		for (i = 0; i < nfiles; i++)
 		{
 			const file_score *f = &files[i];
@@ -528,7 +673,15 @@ static int do_score(char *file)
 				printf("%5.1f us %4.2fp ", f->worst, f->worst / poll);
 			else
 				printf("     -          ");
-			printf("%6.1f  %4.0f  %s\n", f->typical_db, f->score, f->why);
+			printf("%6.1f  %4.0f  ", f->typical_db, f->score);
+			if (preset_label != NULL)
+			{
+				char wt[96];
+
+				window_text(f, wt, sizeof wt);
+				printf("%-17s ", wt);
+			}
+			printf("%s\n", f->why);
 		}
 		printf("\nTape score: %.0f (its weakest file, %.8s at %d:%02d). %d of %d files read from every start.\n",
 		       files[worst_i].score, files[worst_i].name,
