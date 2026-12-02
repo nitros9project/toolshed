@@ -44,6 +44,7 @@ error_code _os9_delete_directory(char *pathlist)
 
 		if (ec != 0)
 		{
+			_os9_close(fold_path);
 			return ec;
 		}
 
@@ -62,6 +63,7 @@ error_code _os9_delete_directory(char *pathlist)
 			       strlen((char *) dentry.name) + 2);
 		if (dirpath == NULL)
 		{
+			_os9_close(fold_path);
 			return 1;
 		}
 
@@ -75,25 +77,30 @@ error_code _os9_delete_directory(char *pathlist)
 		ec = _os9_open(&path2, dirpath, FAM_DIR | FAM_READ);
 		if (ec == 0)
 		{
-			/* Yup it is a directory, we need to delete it */
+			/* Yup it is a directory; this deletes it and its contents. */
 			_os9_close(path2);
 			ec = _os9_delete_directory(dirpath);
-
-			if (ec != 0)
-			{
-				/* Error */
-				free(dirpath);
-				return ec;
-			}
 		}
-
-		/* Delete file */
-		ec = _os9_delete(dirpath);
+		else
+		{
+			/* Delete file */
+			ec = _os9_delete(dirpath);
+		}
 		free(dirpath);
 
-		/* Open orginal directory */
+		if (ec != 0)
+		{
+			return ec;
+		}
+
+		/* Open orginal directory.  On failure _os9_open has freed
+		 * fold_path, so it must not be used again. */
 		ec = _os9_open(&fold_path, pathlist, FAM_WRITE | FAM_DIR);
-		ec = _os9_seek(fold_path, i * sizeof(fd_stats), SEEK_SET);
+		if (ec != 0)
+		{
+			return ec;
+		}
+		_os9_seek(fold_path, i * sizeof(fd_stats), SEEK_SET);
 
 		/* Incement directory entry count */
 		i++;
