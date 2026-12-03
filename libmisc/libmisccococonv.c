@@ -18,8 +18,6 @@
 #include <cocotypes.h>
 
 
-static EOL_Type DetermineEOLType(char *buffer, int size);
-
 /* Helper function to get the current timestamp, respecting SOURCE_DATE_EPOCH */
 time_t GetSafeTimestamp(void)
 {
@@ -261,9 +259,12 @@ void DECBStringToCString(u_char * filename, u_char * ext, u_char * string)
 	memcpy(string, filename, 8);
 	string += 8;
 
-	while (*(string - 1) == ' ' && count++ < 8)
+	/* Check the count first: an all-blank name trims back to the start,
+	   and the byte before it is not ours to read. */
+	while (count < 8 && *(string - 1) == ' ')
 	{
 		string--;
+		count++;
 	}
 
 	/* 2. If an extension exists, add it. */
@@ -278,9 +279,10 @@ void DECBStringToCString(u_char * filename, u_char * ext, u_char * string)
 		memcpy(string, ext, 3);
 		string += 3;
 
-		while (*(string - 1) == ' ' && count++ < 3)
+		while (count < 3 && *(string - 1) == ' ')
 		{
 			string--;
+			count++;
 		}
 	}
 
@@ -368,143 +370,53 @@ int CoCoToUnixError(error_code ec)
 
 
 /*
- * Scan a buffer to determine the type of end-of-line termination it has.
- *
- * Returns EOL_DOS, EOL_UNIX or EOL_OS9
- */
-static EOL_Type DetermineEOLType(char *buffer, int size)
-{
-	EOL_Type eol = 0;
-	int i;
-
-
-	/* Scan to determine EOL ending type */
-
-	for (i = 0; i < size; i++)
-	{
-		if (i < size - 1
-		    && (buffer[i] == 0x0D && buffer[i + 1] == 0x0A))
-		{
-			/* We have DOS/Windows line endings (0D0A)... */
-			eol = EOL_DOS;
-
-			break;
-		}
-
-		if (buffer[i] == 0x0A)
-		{
-			/* We have unix line endings. */
-			eol = EOL_UNIX;
-
-			break;
-		}
-
-		if (buffer[i] == 0x0D)
-		{
-			/* We have OS-9 line endings. */
-			eol = EOL_OS9;
-
-			break;
-		}
-	}
-
-
-	return eol;
-}
-
-
-/*
  * Converts a buffer containing native EOLs to one with Disk BASIC EOLs.
  *
+ * Every line end becomes a CR: CR LF and a lone LF each turn into one CR,
+ * and a lone CR stays.  Text with no LF at all, such as a single line
+ * with no final newline or text that already ends its lines with CR, is
+ * copied as it is.  Mixed line ends are handled line by line.
+ *
  * The caller must free the returned buffer in 'newBuffer' once
- * finished with the buffer.
+ * finished with the buffer.  On failure 'newBuffer' is NULL and
+ * 'newSize' is 0.
  */
 void NativeToDECB(char *buffer, u_int size, char **newBuffer, u_int * newSize)
 {
-	EOL_Type eolMethod;
-	int i;
+	char *newP;
+	u_int i;
 
+	*newSize = 0;
 
-	eolMethod = DetermineEOLType(buffer, size);
-
-	switch (eolMethod)
+	/* The result is never longer than the source; allocate at least one
+	   byte so that empty text still gives a buffer to free. */
+	*newBuffer = (char *) malloc(size > 0 ? size : 1);
+	if (*newBuffer == NULL)
 	{
-	case EOL_UNIX:
-		/* Change all occurences of 0x0A to 0x0D */
-
-		for (i = 0; i < size; i++)
-		{
-			if (buffer[i] == 0x0A)
-			{
-				buffer[i] = 0x0D;
-			}
-		}
-		*newBuffer = (char *) malloc(size);
-		if (*newBuffer == NULL)
-		{
-			return;
-		}
-
-		memcpy(*newBuffer, buffer, size);
-
-		*newSize = size;
-
-		break;
-
-	case EOL_DOS:
-		/* Things are a bit more involved here. */
-
-		/* We will strip all 0x0As out of the buffer, leaving the 0x0Ds. */
-
-		{
-			u_int dosEOLCount = 0;
-			char *newP;
-			int i;
-
-
-			/* 1. First we count up the number of 0x0A line endings. */
-
-			for (i = 0; i < size; i++)
-			{
-				if (buffer[i] == 0x0A)
-				{
-					dosEOLCount++;
-				}
-			}
-
-
-			/* 2. Now we allocate a buffer to hold the current size -
-			   'dosEOLCount' bytes.
-			 */
-
-			*newSize = size - dosEOLCount;
-
-			*newBuffer = (char *) malloc(*newSize);
-
-			if (*newBuffer == NULL)
-			{
-				return;
-			}
-
-			newP = *newBuffer;
-
-			for (i = 0; i < size; i++)
-			{
-				if (buffer[i] != 0x0A)
-				{
-					*newP = buffer[i];
-					newP++;
-				}
-			}
-		}
-		break;
-
-	default:
 		return;
 	}
 
+	newP = *newBuffer;
 
-	return;
+	for (i = 0; i < size; i++)
+	{
+		if (buffer[i] == 0x0D && i + 1 < size && buffer[i + 1] == 0x0A)
+		{
+			/* CR LF: keep the CR, skip the LF. */
+			*newP++ = 0x0D;
+			i++;
+		}
+		else if (buffer[i] == 0x0A)
+		{
+			*newP++ = 0x0D;
+		}
+		else
+		{
+			*newP++ = buffer[i];
+		}
+	}
+
+	*newSize = (u_int) (newP - *newBuffer);
 }
 
 
