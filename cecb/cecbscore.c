@@ -31,6 +31,7 @@ static int verbose;
 static int comp_off;
 static int comp_given;
 static double comp_up_dbfs = COMP_UP_DBFS, comp_down_dbfs = COMP_DOWN_DBFS;
+static int comp_down_pos;	/* -T up,+down: low below +down, not -down */
 static double headroom_db;	/* -H: 0 means use the absolute levels */
 static double coupling_ms = 20;
 
@@ -47,6 +48,8 @@ static char const *const helpMessage[] = {
 	"Options:\n",
 	"     -T<up>,<down> = The CoCo's input switches high above +up dBFS and\n",
 	"                     low below -down dBFS. Default: -23,-35\n",
+	"     -T<up>,+<down> = The same, but low below +down dBFS: both levels\n",
+	"                     on positive swings.\n",
 	"     -Tnone        = Switch at every zero crossing.\n",
 	"     -H<dB>        = Instead, put the positive level this far under\n",
 	"                     each file's typical half cycle peak.\n",
@@ -129,10 +132,26 @@ int cecbscore(int argc, char *argv[])
 				{
 					if (strcmp(value, "none") == 0)
 						comp_off = 1;
-					else if (sscanf(value, "%lf,%lf", &comp_up_dbfs, &comp_down_dbfs) != 2)
+					else
 					{
-						fprintf(stderr, "%s: -T needs up,down in dBFS, or none\n", argv[0]);
-						return EOS_IA;
+						char *end;
+						const char *d;
+
+						comp_up_dbfs = strtod(value, &end);
+						if (end == value || *end != ',')
+						{
+							fprintf(stderr, "%s: -T needs up,down in dBFS, or none\n", argv[0]);
+							return EOS_IA;
+						}
+						d = end + 1;
+						comp_down_pos = *d == '+';
+						d += comp_down_pos;
+						comp_down_dbfs = strtod(d, &end);
+						if (end == d || *end != '\0')
+						{
+							fprintf(stderr, "%s: -T needs up,down in dBFS, or none\n", argv[0]);
+							return EOS_IA;
+						}
 					}
 					comp_given = 1;
 				}
@@ -148,7 +167,7 @@ int cecbscore(int argc, char *argv[])
 					else if (strcmp(value, "coco2") == 0)
 					{
 						preset_label = "CoCo 2";
-						preset_volume = 0;
+						preset_volume = -10.8;
 					}
 					else
 					{
@@ -173,8 +192,12 @@ int cecbscore(int argc, char *argv[])
 	{
 		if (strcmp(preset_label, "CoCo 2") == 0)
 		{
-			comp_up_dbfs = -22;
-			comp_down_dbfs = -26;
+			/* Its input goes high above a positive level and low again
+			   below a lower positive level, so the high half cycles of
+			   quiet audio shrink. */
+			comp_up_dbfs = -26;
+			comp_down_dbfs = -30;
+			comp_down_pos = 1;
 		}
 		else
 		{
@@ -348,6 +371,19 @@ static void model_options(cecb_rom_options *o, double typical_db, int off,
 	}
 	o->threshold_up = pow(10, *up_db / 20);
 	o->threshold_down = pow(10, *down_db / 20);
+	if (comp_down_pos && !(headroom_db > 0 && !comp_given))
+		o->threshold_down = -o->threshold_down;
+}
+
+/* The comparator's levels as text. */
+static void levels_text(double up_db, double down_db, char *buf, size_t len)
+{
+	if (comp_down_pos && !(headroom_db > 0 && !comp_given))
+		snprintf(buf, len, "high above %.1f dBFS and low below +(%.1f dBFS), both on positive swings",
+			 up_db, down_db);
+	else
+		snprintf(buf, len, "at %.1f dBFS on positive swings and %.1f dBFS on negative ones",
+			 up_db, down_db);
 }
 
 /* With -P: the gains, in dB from as recorded, at which the model reads
@@ -423,6 +459,13 @@ static void print_window(const file_score *f)
 
 	if (!f->win_scanned)
 		return;
+	if (f->win_n == 0)
+	{
+		printf("On the %s (played through a Mac's headphone jack at volume %.1f dB), it doesn't\n"
+		       "read at any level scanned (%+d to %+d dB from as recorded).\n",
+		       preset_label, preset_volume, WINDOW_LO, WINDOW_HI);
+		return;
+	}
 	window_text(f, wt, sizeof wt);
 	printf("On the %s (played through a Mac's headphone jack at volume %.1f dB), it reads\n"
 	       "when played at %s dB from as recorded (scanned %+d to %+d dB).\n",
@@ -518,8 +561,12 @@ static void print_detail(const char *file, const file_score *f,
 
 	printf("\nRead correctly from %d of %d start points", f->good, STARTS);
 	if (f->up_db != 0)
-		printf(", with the input switching at %.1f dBFS on positive swings and %.1f dBFS on negative ones",
-		       f->up_db, f->down_db);
+	{
+		char lt[128];
+
+		levels_text(f->up_db, f->down_db, lt, sizeof lt);
+		printf(", with the input switching %s", lt);
+	}
 	printf(".\n");
 	if (f->good > 0)
 	{
@@ -654,8 +701,12 @@ static int do_score(char *file)
 			printf("The input switches %.0f dB under each file's typical peak (positive),\n"
 			       "%.0f dB under it (negative).\n\n", headroom_db, headroom_db + COMP_SPLIT_DB);
 		else
-			printf("The input switches at %.1f dBFS on positive swings and %.1f dBFS on negative ones.\n\n",
-			       comp_up_dbfs, comp_down_dbfs);
+		{
+			char lt[128];
+
+			levels_text(comp_up_dbfs, comp_down_dbfs, lt, sizeof lt);
+			printf("The input switches %s.\n\n", lt);
+		}
 		if (preset_label != NULL)
 			printf("Model: the %s, played through a Mac's headphone jack at volume %.1f dB.\n"
 			       "Window: the gains, in dB from as recorded (scanned %+d to %+d), at which it reads.\n\n",

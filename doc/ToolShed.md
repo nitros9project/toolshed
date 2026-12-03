@@ -1741,6 +1741,8 @@ This command reads each file on a WAV recording the way a Color Computer's own R
 
     -T<up>,<down> = The CoCo's input switches high above +up dBFS and
                     low below -down dBFS. Default: -23,-35
+    -T<up>,+<down> = The same, but low below +down dBFS: both levels
+                    on positive swings.
     -Tnone        = Switch at every zero crossing.
     -H<dB>        = Instead, put the positive level this far under
                     each file's typical half cycle peak.
@@ -1765,7 +1767,7 @@ It also says whether the 1 bits or the 0 bits come closer to flipping, which sho
 
 The default comparator levels, -23 and -35 dBFS, come from one CoCo 1 hearing the captures played as recorded through a Mac's headphone jack at volume -10.8 dB. The input needs a larger positive swing than negative. Another playback chain or volume moves these levels; set them with `-T`, or with `-H` relative to each file's own level.
 
-`-Pcoco1` and `-Pcoco2` use the levels measured on one CoCo 1 and one CoCo 2 (Color BASIC 1.2, Extended Color BASIC 1.1), and add each file's playback window: the file is turned down and up, -24 to +12 dB in 1 dB steps, read from two start points at each, and `score` reports the gains, in dB from as recorded, at which that machine reads it. The CoCo 1's levels (-23 and -35 dBFS, the default) are for files played through a Mac's headphone jack at volume -10.8 dB. The CoCo 2's input needs about 11 dB more, so its levels (-22 and -26 dBFS) are for the same jack at full volume. They predicted which blocks failed when that CoCo 2 loaded seven real captures, but not a further oddity of its input: it also failed on clean, synthetic tones in a band of levels louder than the ones it read. `-T` overrides a preset's levels.
+`-Pcoco1` and `-Pcoco2` use the levels measured on one CoCo 1 and one CoCo 2 (Color BASIC 1.2, Extended Color BASIC 1.1), and add each file's playback window: the file is turned down and up, -24 to +12 dB in 1 dB steps, read from two start points at each, and `score` reports the gains, in dB from as recorded, at which that machine reads it. The CoCo 1's levels (-23 and -35 dBFS, the default) are for files played through a Mac's headphone jack at volume -10.8 dB. The CoCo 2's levels are for the same jack and volume. Its input goes high above a positive level and low again below a lower positive level, rather than below a negative one, so as a recording gets quieter its high half cycles shrink and its low ones stretch: it reads clean, quiet tones only down to about -16 dBFS, where the CoCo 1 reads to about -20, yet it loads loud real tapes slightly better. Its levels, -26 dBFS up and +(-30) dBFS down (`-T -26,+-30`), named the failing blocks of all seven real captures it loaded. `-T` overrides a preset's levels.
 
 #### Examples
 
@@ -1783,16 +1785,16 @@ The default comparator levels, -23 and -35 dBFS, come from one CoCo 1 hearing th
     cecb score -Pcoco2 "Radio Ball.wav"
 
     Radio Ball.wav: 2 files.
-    The input switches at -22.0 dBFS on positive swings and -26.0 dBFS on negative ones.
+    The input switches high above -26.0 dBFS and low below +(-30.0 dBFS), both on positive swings.
 
-    Model: the CoCo 2, played through a Mac's headphone jack at volume 0.0 dB.
+    Model: the CoCo 2, played through a Mac's headphone jack at volume -10.8 dB.
     Window: the gains, in dB from as recorded (scanned -24 to +12), at which it reads.
 
           at     file      type  reads  worst bit       typ pk  score  window            limited by
-        0:00  TYPE       0    16/16   41.8 us 1.34p   -6.5    68  -5..>=+12         bit timing: 1 bits near the split (slow)
-        0:04  TYPE       0    16/16   45.5 us 1.45p   -6.2    69  -1..>=+12         bit timing: 1 bits near the split (slow)
+        0:00  TYPE       0    16/16   38.5 us 1.23p   -6.5    66  -1..>=+12         bit timing: 1 bits near the split (slow)
+        0:04  TYPE       0    16/16   42.8 us 1.37p   -6.2    68  -2..>=+12         bit timing: 1 bits near the split (slow)
 
-    Tape score: 68 (its weakest file, TYPE     at 0:00). 2 of 2 files read from every start.
+    Tape score: 66 (its weakest file, TYPE     at 0:00). 2 of 2 files read from every start.
 
 ---
 

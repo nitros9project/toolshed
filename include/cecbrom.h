@@ -60,7 +60,9 @@ typedef struct
 	/* The input comparator's switching levels, as fractions of full
 	   scale: it goes high above +threshold_up and low below
 	   -threshold_down, and holds its state in between. Both 0 switch
-	   at every zero crossing. */
+	   at every zero crossing. A negative threshold_down puts the low
+	   switching level on the positive side, at -threshold_down, as on
+	   the CoCo 2 measured. */
 	double threshold_up, threshold_down;
 	/* The AC coupling ahead of the comparator, as an RC high-pass with
 	   this time constant in seconds; 0 uses a centred 20 ms moving

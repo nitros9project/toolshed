@@ -377,7 +377,8 @@ void test_cecb_command_score()
 	status = run_command_timed("../cecb/cecb score -Pcoco2 cecb_score.wav", 60, output, sizeof(output));
 	ASSERT_EQUALS(0, status);
 	test_text_output(output);
-	ASSERT("the machine", strstr(output, "Model: the CoCo 2, played through a Mac's headphone jack at volume 0.0 dB.") != NULL);
+	ASSERT("the machine", strstr(output, "Model: the CoCo 2, played through a Mac's headphone jack at volume -10.8 dB.") != NULL);
+	ASSERT("its levels", strstr(output, "The input switches high above -26.0 dBFS and low below +(-30.0 dBFS), both on positive swings.") != NULL);
 	ASSERT("a window column", strstr(output, "window") != NULL);
 	ASSERT("still read", strstr(output, "2 of 2 files read from every start") != NULL);
 	status = run_command_timed("../cecb/cecb score -P coco1 cecb_score.wav", 60, output, sizeof(output));
@@ -386,6 +387,17 @@ void test_cecb_command_score()
 	ASSERT("the CoCo 1", strstr(output, "Model: the CoCo 1, played through a Mac's headphone jack at volume -10.8 dB.") != NULL);
 	status = run_command_timed("../cecb/cecb score -Pcoco9 cecb_score.wav", 60, output, sizeof(output));
 	ASSERT("an unknown machine", status != 0);
+
+	/* -T up,+down puts both switching levels on positive swings. */
+	status = run_command_timed("../cecb/cecb score -T -24,+-32 cecb_score.wav", 60, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	test_text_output(output);
+	ASSERT("positive levels", strstr(output, "The input switches high above -24.0 dBFS and low below +(-32.0 dBFS), both on positive swings.") != NULL);
+	ASSERT("read with them", strstr(output, "2 of 2 files read from every start") != NULL);
+	status = run_command_timed("../cecb/cecb score -T -24,+ cecb_score.wav", 60, output, sizeof(output));
+	ASSERT("no down level", status != 0);
+	status = run_command_timed("../cecb/cecb score -T -24 cecb_score.wav", 60, output, sizeof(output));
+	ASSERT("one level", status != 0);
 
 	/* Silence: no CoCo file. */
 	remove("cecb_score.wav");
