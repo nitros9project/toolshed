@@ -2696,7 +2696,8 @@ static void test_byte_linear(void)
 
 /* HFE images */
 
-#define HFE_SIDE_BYTES 12544	/* 6272 bytes of MFM, two cells a bit */
+#define HFE_SIDE_BYTES 12544	/* 6272 bytes of MFM, two cells a bit, in whole blocks */
+#define HFE_TRACK_BYTES 12500	/* the cells of one revolution, as the track table has it */
 #define HFE_TRACK_BLOCKS 49
 
 static u_char hfe_cells[2][HFE_SIDE_BYTES];
@@ -2716,14 +2717,15 @@ static long hfe_track(int cylinder, long *side_bytes)
 	return (long)le16_at(lut + cylinder * 4) * 512;
 }
 
-/* Copy one side of a track from image into hfe_cells. */
+/* Copy one side of a track, padding included, from image into hfe_cells, and
+   return how many bytes of cells the track table gives it. */
 static long hfe_side(int cylinder, int side, u_char *cells)
 {
 	long side_bytes;
 	long start = hfe_track(cylinder, &side_bytes);
 	long n;
 
-	for (n = 0; n < side_bytes; n++)
+	for (n = 0; n < HFE_SIDE_BYTES; n++)
 		cells[n] = image[start + n / 256 * 512 + side * 256 + n % 256];
 	return side_bytes;
 }
@@ -2824,7 +2826,7 @@ static void check_hfe_matches_dmk(u_int sides, u_int spt, u_int track0, u_int in
 			u_char *cells = hfe_cells[side];
 
 			side_bytes = hfe_side(cylinder, side, cells);
-			ASSERT_EQUALS(HFE_SIDE_BYTES, side_bytes);
+			ASSERT_EQUALS(HFE_TRACK_BYTES, side_bytes);
 			if (single)
 			{
 				/* Each FM cell is two image cells, so a byte is 32. */
@@ -2901,7 +2903,9 @@ static void test_create_hfe(void)
 	ASSERT_EQUALS(1024 + 35 * HFE_TRACK_BLOCKS * 512, read_image());
 	ASSERT_EQUALS(1, le16_at(0x12));
 	ASSERT_EQUALS(2, le16_at(0x200));
-	ASSERT_EQUALS(HFE_SIDE_BYTES * 2, le16_at(0x202));
+	ASSERT_EQUALS(HFE_TRACK_BYTES * 2, le16_at(0x202));
+	ASSERT_EQUALS(0xFF, image[0x200 + 35 * 4]);	/* unused track table entries */
+	ASSERT_EQUALS(0xFF, image[0x3FF]);
 	ASSERT_EQUALS(2 + HFE_TRACK_BLOCKS, le16_at(0x204));
 	ASSERT_EQUALS(1, image[0x0A]);
 	ASSERT_EQUALS(0x00, image[0x0B]);	/* MFM */
@@ -3091,6 +3095,27 @@ static void test_hfe_other_fm_rates(void)
 	ASSERT_EQUALS(10, g.total_sectors);
 	ASSERT_CALL(0, _diskimage_read_sector(disk, 0, 0, 10, buffer, &size));
 	ASSERT_EQUALS(0xE5, buffer[255]);
+	_diskimage_close(disk);
+
+	/* A write keeps the pulses where the track has them, as hxcfe and
+	   other tools that read the image need them there. */
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, RW));
+	fill_pattern(buffer, 256, 7);
+	ASSERT_CALL(0, _diskimage_write_sector(disk, 0, 0, 5, buffer, 256));
+	_diskimage_close(disk);
+	read_image();
+	hfe_side(0, 0, hfe_cells[1]);
+	for (t = 0; t < side_bytes * 8; t += 2)
+		ASSERT_EQUALS(0, cell_at(hfe_cells[1], t));
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	memset(buffer, 0, sizeof(buffer));
+	ASSERT_CALL(0, _diskimage_read_sector(disk, 0, 0, 5, buffer, &size));
+	{
+		u_char want[256];
+
+		fill_pattern(want, 256, 7);
+		ASSERT_MEM_EQUALS(want, buffer, 256);
+	}
 	_diskimage_close(disk);
 
 	/* One image cell to an FM cell, at 125 kbit/s: half as many cells */

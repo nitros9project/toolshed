@@ -20,7 +20,9 @@
  * track, so the cells either side of the write stay valid MFM.
  *
  * New images are made at 250 kbit/s.  Tracks are laid out as a DMK track
- * is, padded at the end of gap 4 to fill whole 256 byte blocks.  A single
+ * is, and the track table gives each the 6250 bytes of a 300 rpm
+ * revolution, as hxcfe does.  Gap 4 carries on to the end of the last
+ * 256 byte block, where no drive plays it.  A single
  * density track is FM at the same rate, each FM cell two image cells with
  * the pulse in the first.
  ********************************************************************/
@@ -634,16 +636,35 @@ error_code di_hfe_read(diskimage_id disk, const di_sector *sector, u_char *buffe
 }
 
 
-/* Record one FM cell, as stride image cells with the pulse in the first. */
-static void set_fm_cell(di_hfe *hfe, u_int cylinder, u_int side, long t, long stride, int value)
+/* Record one FM cell, as stride image cells with the pulse, if any, in the
+   one pulse picks. */
+static void set_fm_cell(di_hfe *hfe, u_int cylinder, u_int side, long t, long stride, long pulse,
+			int value)
 {
 	long k;
 
-	set_cell(hfe, cylinder, side, t, value);
-	for (k = 1; k < stride; k++)
+	for (k = 0; k < stride; k++)
 	{
-		set_cell(hfe, cylinder, side, t + k, 0);
+		set_cell(hfe, cylinder, side, t + k, value && k == pulse);
 	}
+}
+
+
+/* Which of its stride image cells the FM cell at t has its pulse in.  Other
+   tools put it in the second, so new cells must follow the track's own. */
+static long fm_pulse(const di_hfe *hfe, u_int cylinder, u_int side, long t, long stride)
+{
+	long k;
+
+	for (k = 0; k < stride; k++)
+	{
+		if (t + k >= 0 && get_cell(hfe, cylinder, side, t + k))
+		{
+			return k;
+		}
+	}
+
+	return 0;
 }
 
 
@@ -659,6 +680,7 @@ error_code di_hfe_write(diskimage_id disk, const di_sector *sector, const u_char
 	unsigned short crc;
 	u_int i, total = sector->size + 2;
 	int bit, previous;
+	long pulse = 0;
 
 	field[0] = sector->mark;
 	memcpy(&field[1], data, sector->size);
@@ -666,8 +688,13 @@ error_code di_hfe_write(diskimage_id disk, const di_sector *sector, const u_char
 	field[1 + sector->size] = (u_char)(crc >> 8);
 	field[2 + sector->size] = (u_char)crc;
 
-	/* The data cell of the mark's last bit decides the first clock. */
+	/* The data cell of the mark's last bit decides the first clock.  In FM
+	   its clock cell is always a pulse, and shows where pulses fall. */
 	previous = get_cell(hfe, sector->cylinder, sector->side, t - 1);
+	if (!double_density)
+	{
+		pulse = fm_pulse(hfe, sector->cylinder, sector->side, t - 2 * stride, stride);
+	}
 	for (i = 0; i < total; i++)
 	{
 		u_char byte = field[1 + i];
@@ -684,8 +711,8 @@ error_code di_hfe_write(diskimage_id disk, const di_sector *sector, const u_char
 			}
 			else
 			{
-				set_fm_cell(hfe, sector->cylinder, sector->side, t, stride, 1);
-				set_fm_cell(hfe, sector->cylinder, sector->side, t + stride, stride, value);
+				set_fm_cell(hfe, sector->cylinder, sector->side, t, stride, pulse, 1);
+				set_fm_cell(hfe, sector->cylinder, sector->side, t + stride, stride, pulse, value);
 				t += 2 * stride;
 			}
 			previous = value;
@@ -1031,7 +1058,7 @@ error_code di_hfe_create(FILE *fd, const di_layout *layout)
 	u_int side_bytes = DI_HFE_TRACK_SIZE * 2;
 	u_int blocks = side_bytes / HFE_CHUNK_SIZE;
 	u_int lut_blocks = (layout->cylinders * HFE_LUT_ENTRY_SIZE + HFE_BLOCK_SIZE - 1) / HFE_BLOCK_SIZE;
-	u_char *lut = calloc(lut_blocks, HFE_BLOCK_SIZE);
+	u_char *lut = malloc((size_t)lut_blocks * HFE_BLOCK_SIZE);
 	u_char *track = malloc((size_t)blocks * HFE_BLOCK_SIZE);
 	u_char *raw = malloc(DI_HFE_TRACK_SIZE);
 	u_char *special = malloc(DI_HFE_TRACK_SIZE);
@@ -1077,12 +1104,18 @@ error_code di_hfe_create(FILE *fd, const di_layout *layout)
 		ec = di_file_write(fd, header, sizeof(header));
 	}
 
+	/* The track length counts only the cells of one revolution, as hxcfe
+	   has it; the rest of the last block is padding no drive plays. */
+	if (ec == 0)
+	{
+		memset(lut, HFE_UNUSED, (size_t)lut_blocks * HFE_BLOCK_SIZE);
+	}
 	for (cylinder = 0; cylinder < layout->cylinders && ec == 0; cylinder++)
 	{
 		u_char *entry = &lut[cylinder * HFE_LUT_ENTRY_SIZE];
 
 		put_le16(entry, 1 + lut_blocks + cylinder * blocks);
-		put_le16(&entry[2], side_bytes * 2);
+		put_le16(&entry[2], DI_MFM_TRACK_SIZE * 2 * 2);
 	}
 	if (ec == 0)
 	{

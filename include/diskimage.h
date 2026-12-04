@@ -183,9 +183,10 @@ error_code _diskimage_identify(const char *pathname, diskimage_format *format);
               DMK and HFE have at most 255 tracks and 64 sectors per track,
               SDF at most 80 tracks and 31 sectors per track
 
-   An HFE image is written at 250 kbit/s, and each side of a track is padded
-   to a whole number of the format's 256 byte blocks: 6272 bytes rather than
-   6250, about 298.95 rpm.  Single density tracks are recorded as FM at the
+   An HFE image is written at 250 kbit/s, and each side of a track is 6250
+   bytes, a revolution at 300 rpm.  The file stores a side in whole 256 byte
+   blocks, so 6272 bytes are written, the last 22 of them gap 4 that is not
+   played.  Single density tracks are recorded as FM at the
    same rate, each FM cell taking two of the image's cells.
 
    A raw image has no sides of its own, so two sides simply double its
