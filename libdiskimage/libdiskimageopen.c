@@ -54,9 +54,14 @@ static error_code open_file(const char *pathname, const char *fopen_mode, FILE *
 }
 
 
-/* SDF, DMK and VDK sizes also fit JVC and raw images, so they are tried first. */
+/* HFE, SDF, DMK and VDK sizes also fit JVC and raw images, so they are tried
+   first. */
 static diskimage_format detect_format(const u_char *header, long long file_size, di_jvc_header *jvc)
 {
+	if (di_hfe_probe(header, file_size))
+	{
+		return DISKIMAGE_HFE;
+	}
 	if (di_sdf_probe(header, file_size))
 	{
 		return DISKIMAGE_SDF;
@@ -93,7 +98,8 @@ diskimage_format _diskimage_format_named(const char *name)
 		{"jvc", DISKIMAGE_JVC},
 		{"vdk", DISKIMAGE_VDK},
 		{"dmk", DISKIMAGE_DMK},
-		{"sdf", DISKIMAGE_SDF}
+		{"sdf", DISKIMAGE_SDF},
+		{"hfe", DISKIMAGE_HFE}
 	};
 	size_t i;
 
@@ -279,6 +285,9 @@ error_code _diskimage_open(diskimage_id *disk, const char *pathname, int mode)
 	case DISKIMAGE_DMK:
 		ec = di_dmk_load(new_disk, header);
 		break;
+	case DISKIMAGE_HFE:
+		ec = di_hfe_load(new_disk);
+		break;
 	case DISKIMAGE_JVC:
 		ec = di_jvc_load(new_disk, &jvc);
 		break;
@@ -318,6 +327,7 @@ error_code _diskimage_close(diskimage_id disk)
 	{
 		ec = EOS_WRITE;
 	}
+	di_hfe_free(disk);
 	free(disk->table);
 	free(disk->ids);
 	free(disk);
@@ -345,6 +355,10 @@ error_code _diskimage_set_write_protect(const char *pathname, int write_protect)
 		break;
 	case DISKIMAGE_SDF:
 		offset = DI_SDF_WRITE_PROTECT_OFFSET;
+		break;
+	case DISKIMAGE_HFE:
+		offset = DI_HFE_WRITE_PROTECT_OFFSET;
+		flag = write_protect ? 0x00 : DI_HFE_WRITE_ALLOWED;
 		break;
 	case DISKIMAGE_VDK:
 		offset = DI_VDK_FLAGS_OFFSET;

@@ -24,7 +24,7 @@ static const char *container_field(diskimage_byte_kind kind)
 	case DISKIMAGE_BYTE_DATA: return "data field";
 	case DISKIMAGE_BYTE_CRC: return "data CRC";
 	case DISKIMAGE_BYTE_ATTRIBUTE: return "attribute byte";
-	case DISKIMAGE_BYTE_UNUSED: return "unused slot on short track zero";
+	case DISKIMAGE_BYTE_UNUSED: return "unused part of the image (a short track 0's empty slots, or HFE cells no track side uses)";
 	default: return "inter-sector data";
 	}
 }
@@ -65,7 +65,7 @@ static void describe_container_byte(long long byteoff, const diskimage_byte_info
 	else
 	{
 		printf("byte %lld of sector %u's %s (cylinder %u, side %u).\n",
-			(byteoff - r->start) / r->step, r->sector.sector, container_field(r->kind),
+			(long long)r->index, r->sector.sector, container_field(r->kind),
 			r->sector.cylinder, r->sector.side);
 		if (r->step == 2)
 			printf("This is copy %lld of a duplicated single-density byte.\n", (byteoff - r->start) % 2 + 1);
@@ -258,7 +258,7 @@ int decbreveal(int argc, char **argv)
 					info.region.sector.size != 256 || info.region.sector.sector < 1 || info.region.sector.sector > 18)))
 					printf("This sector data is outside the selected Disk BASIC geometry.\n");
 				else describe_sector(path, (unsigned int)slot, geometry.format == DISKIMAGE_RAW ?
-					(unsigned int)(value % 256) : (unsigned int)((value - info.region.start) / info.region.step));
+					(unsigned int)(value % 256) : info.region.index);
 			}
 		}
 		if (ec == EOS_EOF) ec = 0;

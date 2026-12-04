@@ -1,16 +1,22 @@
 /********************************************************************
  * diskimage.h - Common access to floppy disk image files
  *
- * Supported formats are DMK, JVC, SDF, VDK and raw images (an unadorned
- * array of 256 byte sectors, 18 sectors per track).  A JVC image with
- * no header is byte for byte a raw image, and is reported as raw.
+ * Supported formats are DMK, HFE, JVC, SDF, VDK and raw images (an
+ * unadorned array of 256 byte sectors, 18 sectors per track).  A JVC image
+ * with no header is byte for byte a raw image, and is reported as raw.
+ *
+ * An HFE image records each track as the bit cells a drive would see, not
+ * as bytes.  Its MFM and FM tracks are decoded when it is opened, and a
+ * sector write encodes the new data and CRC in place.  Only version 1
+ * (HXCPICFE, format revision 0) can be opened: the opcodes of versions 2
+ * and 3 are not read, so those are refused with EOS_WT.
  *
  * Sectors are addressed by physical cylinder and side (both from zero)
  * and by the sector number recorded in the sector's ID field.
  *
  * The logical sectors of an image are those a floppy controller could
  * find, ordered by cylinder, then side, then ascending sector number.  In
- * DMK and SDF images these are not logical sectors:
+ * DMK, HFE and SDF images these are not logical sectors:
  *   - sectors whose ID field has a bad CRC
  *   - sectors whose ID track number is not the physical cylinder
  *   - sectors with no data field
@@ -63,7 +69,8 @@ typedef enum
 	DISKIMAGE_JVC,
 	DISKIMAGE_DMK,
 	DISKIMAGE_SDF,
-	DISKIMAGE_VDK
+	DISKIMAGE_VDK,
+	DISKIMAGE_HFE
 } diskimage_format;
 
 /* _diskimage_open mode flag, beyond the FAM_ flags */
@@ -120,7 +127,13 @@ typedef struct
 	long long start;
 	long long end;
 	diskimage_sector_info sector;
-	u_int step;		/* file bytes per decoded byte (1 or 2) */
+	u_int step;		/* file bytes per decoded byte (1 or 2), or 0 in an
+				   HFE image, whose bytes are bit cells that need
+				   not start on a file byte */
+	u_int index;		/* for the region holding the offset asked about,
+				   the decoded byte of its field that the offset is
+				   in; an HFE field is split among 256 byte blocks,
+				   so this is not (offset - start) / step there */
 	int logical;		/* this is the sector used by sector reads */
 } diskimage_byte_region;
 
@@ -134,7 +147,7 @@ typedef struct
 	diskimage_byte_region next;
 } diskimage_byte_info;
 
-/* The format with a name: raw, jvc, vdk, dmk or sdf, in either case.  Any other
+/* The format with a name: raw, jvc, vdk, dmk, sdf or hfe, in either case.  Any other
    name is DISKIMAGE_UNKNOWN. */
 diskimage_format _diskimage_format_named(const char *name);
 
@@ -166,9 +179,14 @@ error_code _diskimage_identify(const char *pathname, diskimage_format *format);
               sector data must total a multiple of 256 bytes
      VDK      256 byte sectors, 18 sectors per track, no different track 0,
               at most 255 tracks
-     DMK/SDF  double density sectors that fit in a 6250 byte track;
-              DMK has at most 255 tracks and 64 sectors per track,
+     DMK/SDF/HFE  double density sectors that fit in a 6250 byte track;
+              DMK and HFE have at most 255 tracks and 64 sectors per track,
               SDF at most 80 tracks and 31 sectors per track
+
+   An HFE image is written at 250 kbit/s, and each side of a track is padded
+   to a whole number of the format's 256 byte blocks: 6272 bytes rather than
+   6250, about 298.95 rpm.  Single density tracks are recorded as FM at the
+   same rate, each FM cell taking two of the image's cells.
 
    A raw image has no sides of its own, so two sides simply double its
    size, and it opens as one side of twice the tracks.  A JVC image of 1
@@ -181,8 +199,8 @@ error_code _diskimage_create(const char *pathname, diskimage_format format, u_in
 			     u_int sector_size, u_int sectors_per_track, u_int sectors_track0,
 			     u_int interleave, u_char fill);
 
-/* As _diskimage_create, but each track of a DMK or SDF image starts with an
-   index mark, moving its sectors 67 bytes later.  This is how a disk formatted
+/* As _diskimage_create, but each track of a DMK, HFE or SDF image starts with
+   an index mark, moving its sectors 67 bytes later.  This is how a disk formatted
    by Dragon DOS is recorded by MAME.  Other formats have no tracks to differ. */
 error_code _diskimage_create_index_mark(const char *pathname, diskimage_format format, u_int sides, u_int tracks,
 					u_int sector_size, u_int sectors_per_track, u_int sectors_track0,
@@ -192,19 +210,19 @@ error_code _diskimage_create_index_mark(const char *pathname, diskimage_format f
 #define DISKIMAGE_CREATE_INDEX_MARK	0x01	/* as _diskimage_create_index_mark */
 #define DISKIMAGE_CREATE_FM_TRACK0	0x02
 	/* Both sides of track 0 are single density, each with sectors_track0
-	   sectors.  Only DMK and SDF images can record this. */
+	   sectors.  Only DMK, HFE and SDF images can record this. */
 #define DISKIMAGE_CREATE_FM_TRACK0_SIDE0	0x10
 	/* Side 0 of track 0 alone is single density, with sectors_track0 sectors;
 	   side 1 of track 0 keeps sectors_per_track.  This is what OS-9 records
-	   for a short track 0, whose pd_t0s describes side 0 only.  Only DMK and
-	   SDF images can record this. */
+	   for a short track 0, whose pd_t0s describes side 0 only.  Only DMK,
+	   HFE and SDF images can record this. */
 #define DISKIMAGE_CREATE_SPAN_SIDES	0x04
 	/* Sector numbers on side 1 follow those of side 0 on the same track,
 	   as FLEX numbers them: 19 to 36 after 1 to 18.  Raw, JVC and VDK images
 	   record no numbers, so for them this changes nothing. */
 #define DISKIMAGE_CREATE_SINGLE_DENSITY	0x08
-	/* Every track is single density.  Only DMK and SDF images can record
-	   this. */
+	/* Every track is single density.  Only DMK, HFE and SDF images can
+	   record this. */
 
 /* As _diskimage_create, with flags.  first_sector says how each side's sectors
    are numbered: 1 on a CoCo or Dragon disk, 0 on OS-9/68K and on machines with
@@ -213,16 +231,49 @@ error_code _diskimage_create_ex(const char *pathname, diskimage_format format, u
 				u_int sector_size, u_int sectors_per_track, u_int sectors_track0,
 				u_int interleave, const u_int first_sector[2], u_char fill, u_int flags);
 
+/* The length of each track of a DMK image made after this call, header
+   included.  DISKIMAGE_TRACK_LENGTH_DEFAULT is 128 + 6250 bytes, as MAME
+   writes.  A longer track keeps the layout of a 6250 byte one, and the
+   extra bytes go at the end of gap 4, so a format that only fits because of
+   them is still refused.
+
+   DISKIMAGE_TRACK_LENGTH_HFE asks for the length an HFE image gives the
+   track, 128 + 6272 bytes, so that a DMK made here and one converted back
+   from HFE are the same size.  It also suits a new HFE image, which always
+   has tracks of that length.  A number asks for exactly that length, which
+   only a DMK image can have.
+
+   This applies to every image created by this process until it is set
+   again, including those made by the format functions of the filesystem
+   libraries.  With any other setting than the default, a format that cannot
+   hold it is refused with EOS_IA. */
+#define DISKIMAGE_TRACK_LENGTH_DEFAULT	0
+#define DISKIMAGE_TRACK_LENGTH_HFE	1
+#define DISKIMAGE_DMK_TRACK_LENGTH_MIN	(128 + 6250)
+#define DISKIMAGE_DMK_TRACK_LENGTH_MAX	0x2940
+
+void _diskimage_set_track_length(u_int length);
+u_int _diskimage_track_length(void);
+
+/* Read a track length as given on a command line: "hfe", in either case, or
+   a number from DISKIMAGE_DMK_TRACK_LENGTH_MIN to
+   DISKIMAGE_DMK_TRACK_LENGTH_MAX, in decimal or with 0x in hex.  The result
+   is EOS_IA for anything else. */
+error_code _diskimage_track_length_named(const char *text, u_int *length);
+
+/* Whether a format can be created with a track length setting. */
+int _diskimage_track_length_fits(diskimage_format format, u_int length);
+
 /* Open an existing image.  mode is FAM_READ and/or FAM_WRITE, optionally with
-   DISKIMAGE_IGNORE_WRITE_PROTECT, which allows writes to a DMK, SDF or VDK
-   image whose write protect flag is set.  The flag itself is left as it is,
+   DISKIMAGE_IGNORE_WRITE_PROTECT, which allows writes to a DMK, HFE, SDF or
+   VDK image whose write protect flag is set.  The flag itself is left as it is,
    and is still reported by _diskimage_query_geometry. */
 error_code _diskimage_open(diskimage_id *disk, const char *pathname, int mode);
 
 /* Close an image. */
 error_code _diskimage_close(diskimage_id disk);
 
-/* Set or clear the write protect flag of a DMK, SDF or VDK image.  Raw and JVC
+/* Set or clear the write protect flag of a DMK, HFE, SDF or VDK image.  Raw and JVC
    images have no such flag, so for them the result is EOS_IA. */
 error_code _diskimage_set_write_protect(const char *pathname, int write_protect);
 

@@ -15,8 +15,11 @@ static char const *const helpMessage[] = {
 	"Options:\n",
 	"     -t<num>  = tracks, 21 to 80 on two sides or 160 on one (default 40)\n",
 	"     -s<num>  = sides, 1 or 2 (default 1)\n",
-	"     -f<name> = image format: raw, jvc, vdk, dmk or sdf\n",
+	"     -f<name> = image format: raw, jvc, vdk, dmk, sdf or hfe\n",
 	"                (default from the disk's extension, otherwise raw)\n",
+	"     -L<len>  = bytes in each track of a DMK image, header included:\n",
+	"                6378 (the default) to 10560, or hfe for the 6400 bytes\n",
+	"                an HFE image has, so the two convert without change\n",
 	NULL
 };
 
@@ -36,6 +39,7 @@ int dgndosdskinit(int argc, char **argv)
 	int i;
 	int tracks = 40, sides = 1;
 	diskimage_format format = DISKIMAGE_UNKNOWN;
+	u_int track_length = DISKIMAGE_TRACK_LENGTH_DEFAULT;
 
 	/* 1. Walk command line for options. */
 
@@ -70,6 +74,17 @@ int dgndosdskinit(int argc, char **argv)
 						p++;
 					break;
 
+				case 'L':
+					if (_diskimage_track_length_named(p + 1, &track_length) != 0)
+					{
+						fprintf(stderr, "%s: -L wants hfe or a track length of %d to %d bytes\n",
+							argv[0], DISKIMAGE_DMK_TRACK_LENGTH_MIN, DISKIMAGE_DMK_TRACK_LENGTH_MAX);
+						return (DGNDOS_USAGE_ERROR);
+					}
+					while (*(p + 1) != '\0')
+						p++;
+					break;
+
 				case '?':
 				case 'h':
 					show_help(helpMessage);
@@ -83,19 +98,28 @@ int dgndosdskinit(int argc, char **argv)
 		}
 	}
 
+	_diskimage_set_track_length(track_length);
+
 	/* 2. Walk command line for pathnames. */
 
 	p = NULL;
 	for (i = 1; i < argc; i++)
 	{
+		diskimage_format disk_format;
+
 		if (argv[i][0] == '-')
 		{
 			continue;
 		}
 
 		p = argv[i];
-		ec = _dragondos_dskinit(p, format == DISKIMAGE_UNKNOWN ? format_from_extension(p) : format,
-					(u_int) tracks, (u_int) sides);
+		disk_format = format == DISKIMAGE_UNKNOWN ? format_from_extension(p) : format;
+		if (!_diskimage_track_length_fits(disk_format, track_length))
+		{
+			fprintf(stderr, "%s: -L sets the track length of a DMK image, and '%s' is not one\n", argv[0], p);
+			return (DGNDOS_USAGE_ERROR);
+		}
+		ec = _dragondos_dskinit(p, disk_format, (u_int) tracks, (u_int) sides);
 		if (ec == EOS_IA)
 		{
 			fprintf(stderr, "%s: '%s' can't have %d tracks and %d sides in this format\n", argv[0], p, tracks, sides);
