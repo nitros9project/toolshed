@@ -200,7 +200,7 @@ error_code _flex_raw_layout(const char *pathname, int *found, u_int *track0_sect
 
 /* Make a new image of a blank disk, as NEWDISK does.  An existing file is
    not replaced.  tracks is 2 to 255, sides is 1 or 2.  A double density disk
-   still has track 0 single density.  DMK and SDF images record that; a raw
+   still has track 0 single density.  DMK, HFE and SDF images record that; a raw
    image keeps only track 0's sectors unless padded, which fills it out to
    as many as the others have.  JVC and VDK images can't have a short track
    0, so they are always padded.  The date is from GetSafeTimestamp. */

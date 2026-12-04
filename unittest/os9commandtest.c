@@ -698,6 +698,17 @@ void test_os9_command_format_formats()
 	check_format_format("-bs512 -st9", "test_fmt.dmk", DISKIMAGE_DMK);
 	check_format_format("-st10 -t80 -ds", "test_fmt.jvc", DISKIMAGE_JVC);
 	check_format_format("-dr", "test_fmt.dmk", DISKIMAGE_DMK);
+	check_format_format("", "test_fmt.hfe", DISKIMAGE_HFE);
+	check_format_format("-ds -sz10 -sd0", "test_fmt.hfe", DISKIMAGE_HFE);
+	check_format_format("-sd -st10", "test_fmt.hfe", DISKIMAGE_HFE);
+	check_format_format("-Lhfe -ds", "test_fmt.dmk", DISKIMAGE_DMK);
+	check_format_format("-Lhfe -sz10 -sd0", "test_fmt.dmk", DISKIMAGE_DMK);
+	check_format_format("-Lhfe", "test_fmt.hfe", DISKIMAGE_HFE);
+	remove("test_fmt.dmk");
+	status = system("../os9/os9 format -q -L6400 test_fmt.vdk > /dev/null 2>&1");
+	ASSERT_NEQUALS(0, status);
+	status = system("../os9/os9 format -q -Lx test_fmt.dmk > /dev/null 2>&1");
+	ASSERT_NEQUALS(0, status);
 
 	/* An existing file is not replaced by these formats */
 	remove("test_fmt.dmk");
@@ -1344,7 +1355,7 @@ void test_os9_reveal_container_fields()
 	ASSERT_EQUALS(0, status);
 	status = real_os9_command("reveal -b test_reveal.dsk 2560", output, sizeof(output));
 	ASSERT_EQUALS(0, status);
-	ASSERT("unused raw track-zero slot", strstr(output, "unused slot on short track zero") != NULL);
+	ASSERT("unused raw track-zero slot", strstr(output, "a short track 0's empty slots") != NULL);
 	ASSERT("unused slot is not an LSN", strstr(output, "Examining LSN") == NULL);
 	status = real_os9_command("reveal test_reveal.dsk 0:256", output, sizeof(output));
 	ASSERT_NEQUALS(0, status);

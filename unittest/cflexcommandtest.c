@@ -300,6 +300,19 @@ static void test_dskinit(void)
 	ASSERT_EQUALS(35 * 10 * 256, file_size(TEST_DMK, image, sizeof(image)));
 	remove(TEST_DMK);
 
+	/* HFE records the single density track 0 too. */
+	ASSERT_RUN(0, FLEXCMD "dskinit -d -fhfe " TEST_DMK);
+	ASSERT_RUN(0, FLEXCMD "info " TEST_DMK CAPTURE);
+	read_output();
+	ASSERT("the image is HFE", strstr(output, "is an HFE disk image") != NULL);
+	ASSERT("track 0 is short", strstr(output, "Track 0 is 10 sectors (1-10)") != NULL);
+	ASSERT("FLEX is found", strstr(output, "FLEX") != NULL);
+	remove(TEST_DMK);
+	ASSERT_RUN(0, FLEXCMD "dskinit -d -Lhfe " TEST_DMK);
+	ASSERT_EQUALS(16 + 35 * 0x1900, file_size(TEST_DMK, image, sizeof(image)));
+	remove(TEST_DMK);
+	ASSERT_RUN(1, FLEXCMD "dskinit -L6400 " TEST_IMAGE QUIET);
+
 	ASSERT_RUN(1, FLEXCMD "dskinit -t1 " TEST_IMAGE QUIET);
 	ASSERT_RUN(1, FLEXCMD "dskinit -s3 " TEST_IMAGE QUIET);
 	ASSERT_RUN(1, FLEXCMD "dskinit -v70000 " TEST_IMAGE QUIET);

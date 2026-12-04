@@ -156,7 +156,7 @@ This is a tool used to convert lwasm listing files into MAME comment files.
 
 ### info subcommand
 
-The os9, decb, dgndos and cflex tools share an info subcommand to report the format and track layout of DMK, SDF, JVC, VDK and raw disk images.
+The os9, decb, dgndos and cflex tools share an info subcommand to report the format and track layout of DMK, HFE, SDF, JVC, VDK and raw disk images.
 
 ### dgndos
 
@@ -191,7 +191,7 @@ The library source directories are at the project root. Their public headers are
 
 | Library | Main headers | Purpose and use |
 | --- | --- | --- |
-| `libdiskimage` | `diskimage.h` | Identifies, creates and accesses raw, JVC, VDK, DMK and SDF images. Provides geometry queries, sector enumeration, sector reads and writes, and write-protection handling. Used by the disk filesystem libraries and the shared `info` subcommand; useful independently for image inspectors, sector editors and emulator utilities. |
+| `libdiskimage` | `diskimage.h` | Identifies, creates and accesses raw, JVC, VDK, DMK, SDF and HFE (version 1) images, decoding and encoding the MFM and FM bit cells of HFE tracks. Provides geometry queries, sector enumeration, sector reads and writes, and write-protection handling. Used by the disk filesystem libraries and the shared `info` subcommand; useful independently for image inspectors, sector editors and emulator utilities. |
 | `librbf` | `os9path.h`, `rbfutil.h` | Implements OS-9/NitrOS-9 RBF filesystems, including directories, allocation bitmaps, file attributes, formatting and file I/O. Supplies the filesystem operations behind `os9` and the OS-9 backend of `libcoco`. |
 | `libdecb` | `decbpath.h`, `decbutil.h` | Implements Disk BASIC filesystems, FAT/granule allocation, directory entries, formatting and HDB-DOS drive/offset access. Also supplies BASIC token conversion and binary conversion helpers. Used by `decb` and the Disk BASIC backend of `libcoco`. |
 | `libdragondos` | `dragondospath.h` | Implements Dragon DOS directories, allocation, file access, protection attributes, formatting and BASIC token conversion. Used by `dgndos` and the Dragon DOS backend of `libcoco`. |
@@ -310,7 +310,7 @@ On our theoretical host computer, a file exists that you wished to have copied t
 
 Notice the use of the comma at the end of the second parameter. This tells the os9 program that you wish to copy the file test1 over to the root directory of the os9.dsk image.
 
-What happens if you don't put the comma at the end of the second parameter?  os9 copy would copy test1 on top of the os9.dsk image, replacing your entire disk image with the contents of test1, so the copy commands refuse to do that. An existing file on the host that is or looks like a disk image is never replaced, even with -r. The copy is refused, and says why. A file looks like one if it has the extension .dsk, .vdk, .dmk, .sdf, .jvc, .os9, .img or .ima, has the header of a disk image format, or is at least a track long (4608 bytes) and a whole number of sectors. This applies to os9, decb, cecb, dgndos and cflex copy, and to dsave. To replace such a file, delete it first.
+What happens if you don't put the comma at the end of the second parameter?  os9 copy would copy test1 on top of the os9.dsk image, replacing your entire disk image with the contents of test1, so the copy commands refuse to do that. An existing file on the host that is or looks like a disk image is never replaced, even with -r. The copy is refused, and says why. A file looks like one if it has the extension .dsk, .vdk, .dmk, .sdf, .hfe, .jvc, .os9, .img or .ima, has the header of a disk image format, or is at least a track long (4608 bytes) and a whole number of sectors. This applies to os9, decb, cecb, dgndos and cflex copy, and to dsave. To replace such a file, delete it first.
 
 Let's take the example a step further. A file exists in the os9.dsk image file, in RBF format, that you wish to copy to your host file system, in the root directory. The file on the disk image is named test2, and resides in the RBF subdirectory path DIR1/DIR2. How would you copy the file to your host file system's root?
 
@@ -693,7 +693,8 @@ This command is intended to work on the host file system only.
 <tr><td>-bsX</td><td>bytes per sector (default = 256)</td></tr>
 <tr><td>-cX</td><td>cluster size</td></tr>
 <tr><td>-e</td><td>format entire disk (make full sized image)</td></tr>
-<tr><td>-fX</td><td>image format: raw, jvc, vdk, dmk or sdf (default from the disk's extension, otherwise raw)</td></tr>
+<tr><td>-fX</td><td>image format: raw, jvc, vdk, dmk, sdf or hfe (default from the disk's extension, otherwise raw)</td></tr>
+<tr><td>-LX</td><td>bytes in each track of a DMK image, header included: 6378 (the default) to 10560, or hfe for the 6400 bytes an HFE image has</td></tr>
 <tr><td>-k</td><td>make OS-9/68K LSN0</td></tr>
 <tr><td>-nX</td><td>disk name</td></tr>
 <tr><td>-q</td><td>quiet; do not report format summary</td></tr>
@@ -725,6 +726,8 @@ This command is intended to work on the host file system only.
 #### Description
 
 Without -f, the format comes from the disk's extension, and otherwise it is raw. A raw image replaces a file that exists, and any other format does not. Those formats always hold the whole disk, with or without -e, and can't be made with every layout: see the limits of each format in diskimage.h.
+
+A DMK track is 128 + 6250 bytes, as MAME writes it, unless -L asks for more. HFE stores each side of a track in whole 256 byte blocks, so a 6250 byte track becomes 6272 bytes, and a DMK converted to HFE and back comes back with 6400 byte tracks. -Lhfe makes DMK images that length to start with, so the two compare equal. The extra bytes only lengthen gap 4: a layout that would not fit in 6250 bytes is still refused. An HFE image always has tracks of 6400 bytes in DMK terms, so -Lhfe may be given for it too. -L is refused for any other format.
 
 The format command creates a file on the host file system which itself is an empty RBF disk image. This image can then be used to hold files and directories.
 
@@ -1004,7 +1007,7 @@ This command is intended for RBF disk image files only.
 
 Reveal takes an LSN (and, optionally, a byte offset within that sector) or an absolute byte offset into the image, and explains, in plain English, exactly what lives at that location: a field of LSN0, a bitmap byte and the cluster/LSN range it tracks, a file descriptor and which field of it, a segment entry, a directory entry (and which byte of its name or LSN pointer), or a byte inside a file's data. If the LSN doesn't map to anything reveal recognizes, it reports whether the bitmap marks it allocated or free, and whether it falls within the boot track.
 
-With `-b`, the offset is a byte position in the actual container file, including image headers and inter-sector data. Reveal recognizes image and track headers, sector ID fields, data address marks, sector data, data CRCs, JVC attribute bytes, and unused raw-image slots on a short track zero. A byte inside a logical sector's data is translated to its filesystem LSN and described as above. Other bytes are described at the container level, without interpreting them as filesystem data. Duplicated single-density bytes map to the same decoded sector byte.
+With `-b`, the offset is a byte position in the actual container file, including image headers and inter-sector data. Reveal recognizes image and track headers, sector ID fields, data address marks, sector data, data CRCs, JVC attribute bytes, unused raw-image slots on a short track zero, and HFE blocks no track side uses. A byte inside a logical sector's data is translated to its filesystem LSN and described as above. Other bytes are described at the container level, without interpreting them as filesystem data. Duplicated single-density bytes map to the same decoded sector byte. In an HFE image a byte of the file holds bit cells, so it is given as the decoded byte whose cells are mostly in it.
 
 For gaps, reveal reports the distances to the nearest preceding and following sector fields in physical file order, with sector numbers, cylinders and sides. These need not be consecutive sector numbers on an interleaved disk. For example:
 
@@ -1205,7 +1208,8 @@ This command is intended to work on the host file system only.
 <tr><td>-3</td><td>35 track disk (default)</td></tr>
 <tr><td>-4</td><td>40 track disk</td></tr>
 <tr><td>-8</td><td>80 track disk</td></tr>
-<tr><td>-f<name></td><td>image format: raw, jvc, vdk, dmk or sdf (default from the disk's extension, otherwise raw)</td></tr>
+<tr><td>-f<name></td><td>image format: raw, jvc, vdk, dmk, sdf or hfe (default from the disk's extension, otherwise raw)</td></tr>
+<tr><td>-L<len></td><td>bytes in each track of a DMK image, header included: 6378 (the default) to 10560, or hfe for the 6400 bytes an HFE image has (see os9 <a href="#format">format</a>)</td></tr>
 <tr><td>-h<num></td><td>create <num> HDB-DOS drives</td></tr>
 <tr><td>-n<name></td><td>HDB-DOS disk name</td></tr>
 <tr><td>-s</td><td>create a "skitzo" disk</td></tr>
@@ -1228,6 +1232,9 @@ To create an empty disk image that will fit neatly onto a 35 track single-sided 
     For a DMK image, by its extension or by asking for it:
     decb dskini ss35.dmk
     decb dskini -fdmk ss35.img
+    For a DMK image whose tracks are as long as an HFE image's, or an HFE image:
+    decb dskini -Lhfe ss35.dmk
+    decb dskini ss35.hfe
 
 Without -f, the format comes from the disk's extension, and otherwise it is raw. Only a raw image can hold more than one HDB-DOS drive. An existing disk in another format than the one asked for is left alone.
 
@@ -1400,7 +1407,7 @@ selection for raw images.
 With `-b`, the offset is absolute within the image file. Reveal describes image
 and track headers, sector ID fields, CRCs, attributes and gaps, then explains
 the filesystem location if the byte belongs to sector data. Raw, DMK, SDF,
-VDK and JVC images are supported. Numbers accept decimal or a `0x` hexadecimal
+HFE, VDK and JVC images are supported. Numbers accept decimal or a `0x` hexadecimal
 prefix. Missing sectors and unreadable filesystem metadata are reported;
 granule chains are bounded to safely inspect damaged images.
 
@@ -2004,7 +2011,7 @@ The following pages document the commands built into the dgndos tool. Its interf
 
 Issuing the dgndos command without any parameters will provide a list of available subcommands. Issuing a subcommand without any parameters will display help on using the subcommand.
 
-Use dgndos to copy files to and from Dragon DOS formatted disk images and your host file system. It works on raw, JVC, VDK, DMK and SDF images, and an image can lack any sectors a command doesn't need. A file on a disk is named `<disk>,<file>`.
+Use dgndos to copy files to and from Dragon DOS formatted disk images and your host file system. It works on raw, JVC, VDK, DMK, SDF and HFE images, and an image can lack any sectors a command doesn't need. A file on a disk is named `<disk>,<file>`.
 
 Filenames follow the rules of Dragon DOS: up to 8 of A-Z, 0-9 and "-", then optionally "." or "/" and up to 3 more. Lower case is made upper. Extra characters in the first part are ignored, along with all that follows them. Extra characters in the extension are an error.
 
@@ -2043,7 +2050,7 @@ With no options, each file is reported as protected or not. A protected file can
 
 A target of `<disk>,` or a host directory takes each file under its own name. Allocation follows the algorithm of the Dragon DOS 1.0 ROM.
 
-An existing file on the host that is or looks like a disk image is never replaced, even with -r. The copy is refused, and says why. A file looks like one if it has the extension .dsk, .vdk, .dmk, .sdf, .jvc, .os9, .img or .ima, has the header of a disk image format, or is at least a track long (4608 bytes) and a whole number of sectors. This guards against `dgndos copy file disk.vdk` where `disk.vdk,` was meant. Other host files are replaced without -r.
+An existing file on the host that is or looks like a disk image is never replaced, even with -r. The copy is refused, and says why. A file looks like one if it has the extension .dsk, .vdk, .dmk, .sdf, .hfe, .jvc, .os9, .img or .ima, has the header of a disk image format, or is at least a track long (4608 bytes) and a whole number of sectors. This guards against `dgndos copy file disk.vdk` where `disk.vdk,` was meant. Other host files are replaced without -r.
 
 A file that doesn't fit is removed, and the error reported.
 
@@ -2120,13 +2127,16 @@ Dragon DOS has no directories, so a source directory that holds one is refused w
 
     -t<num>  = tracks, 21 to 80 on two sides or 160 on one (default 40)
     -s<num>  = sides, 1 or 2 (default 1)
-    -f<name> = image format: raw, jvc, vdk, dmk or sdf
+    -f<name> = image format: raw, jvc, vdk, dmk, sdf or hfe
+    -L<len>  = bytes in each track of a DMK image, header included: 6378
+               (the default) to 10560, or hfe for the 6400 bytes an HFE
+               image has (see os9 format)
 
 #### Description
 
 Without -f, the format comes from the disk's extension, and otherwise it is raw. An existing file is not replaced. Disks are formatted as the DSKINIT command of Dragon DOS does, except that an 80 track single sided disk has all of its sectors free, as SuperDOS makes them. Dragon DOS 1.0 leaves half of such a disk used.
 
-The tracks of a DMK or SDF image are laid out like a disk formatted by Dragon DOS in MAME: each starts with an index mark, and its sectors are numbered 1, 10, 2, 11 and so on around the track.
+The tracks of a DMK, HFE or SDF image are laid out like a disk formatted by Dragon DOS in MAME: each starts with an index mark, and its sectors are numbered 1, 10, 2, 11 and so on around the track.
 
 #### Examples
 
@@ -2240,7 +2250,7 @@ reported, and chain traversal is bounded.
 With `-b`, the offset is absolute within the image file. Reveal describes image
 and track headers, sector ID fields, CRCs, attributes and gaps, then explains
 the filesystem location when the byte belongs to sector data. Raw, DMK, SDF,
-VDK and JVC images are supported, with one or two sides. Numbers accept decimal
+HFE, VDK and JVC images are supported, with one or two sides. Numbers accept decimal
 or a `0x` hexadecimal prefix.
 
 <h3 id="rename_dgndos">RENAME - Give a file a new filename</h3>
@@ -2261,7 +2271,7 @@ The following pages document the commands built into the cflex tool. Its interfa
 
 Issuing the cflex command without any parameters will provide a list of available subcommands. Issuing a subcommand without any parameters will display help on using the subcommand.
 
-Use cflex to copy files to and from FLEX formatted disk images and your host file system. It works on raw, JVC, VDK, DMK and SDF images. A file on a disk is named `<disk>,<file>`.
+Use cflex to copy files to and from FLEX formatted disk images and your host file system. It works on raw, JVC, VDK, DMK, SDF and HFE images. A file on a disk is named `<disk>,<file>`.
 
 FLEX addresses a disk by track, from 0, and sector, from 1. Track 0 holds the boot sectors, the System Information Record (SIR) in sector 3, which names the volume, the geometry and the free chain, and the directory from sector 5. Every sector is linked to the next one of its file, the directory or the free chain, and holds 252 bytes of data. Only whole sectors are recorded, so a file's size is always a multiple of 252 bytes, and a file copied to the host is padded with nuls. As FLEX does, a file left with no sectors when it is closed is deleted, so copying an empty file leaves nothing on the disk. The directory ends at the first entry that has never been used, as FLEX's search ends there.
 
@@ -2421,13 +2431,16 @@ This works as dgndos dsave does, running `cflex copy` for each file. FLEX has no
     -p       = pad track 0 of a raw image to as many sectors as the others
     -n<name> = volume name, as a filename: up to 8 characters, and an extension
     -v<num>  = volume number (default 1)
-    -f<name> = image format: raw, jvc, vdk, dmk or sdf
+    -f<name> = image format: raw, jvc, vdk, dmk, sdf or hfe
+    -L<len>  = bytes in each track of a DMK image, header included: 6378
+               (the default) to 10560, or hfe for the 6400 bytes an HFE
+               image has (see os9 format)
 
 #### Description
 
 Without -f, the format comes from the disk's extension, and otherwise it is raw. An existing file is not replaced. Disks are laid out as NEWDISK lays them out: the directory fills the rest of track 0, and every sector of the other tracks is in the free chain, in order. The SIR has the date, from SOURCE_DATE_EPOCH, in UTC, if it is set. Track 0 is single density, with 10 sectors on each side, even on a double density disk. The boot sectors of track 0 are left empty, as the Color Computer doesn't use them. To make a disk that boots, use [gen](#gen_cflex) on a double density disk.
 
-DMK and SDF images are recorded as a Color Computer floppy controller would format them, with track 0, or every track of a single density disk, in single density. A raw image keeps only track 0's sectors unless -p is given. VDK images hold only double density disks.
+DMK, HFE and SDF images are recorded as a Color Computer floppy controller would format them, with track 0, or every track of a single density disk, in single density. A raw image keeps only track 0's sectors unless -p is given. VDK images hold only double density disks.
 
 #### Examples
 

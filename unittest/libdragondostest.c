@@ -546,7 +546,7 @@ static void test_all_formats(void)
 {
 	static const diskimage_format formats[] =
 	{
-		DISKIMAGE_RAW, DISKIMAGE_JVC, DISKIMAGE_VDK, DISKIMAGE_DMK, DISKIMAGE_SDF
+		DISKIMAGE_RAW, DISKIMAGE_JVC, DISKIMAGE_VDK, DISKIMAGE_DMK, DISKIMAGE_SDF, DISKIMAGE_HFE
 	};
 	size_t i;
 	u_int sides;
@@ -1855,7 +1855,7 @@ static void test_coco_identifies_dragondos(void)
 {
 	static const diskimage_format formats[] =
 	{
-		DISKIMAGE_RAW, DISKIMAGE_VDK, DISKIMAGE_DMK, DISKIMAGE_SDF, DISKIMAGE_JVC
+		DISKIMAGE_RAW, DISKIMAGE_VDK, DISKIMAGE_DMK, DISKIMAGE_SDF, DISKIMAGE_JVC, DISKIMAGE_HFE
 	};
 	size_t i;
 	u_int sides;

@@ -342,6 +342,8 @@ static const char *format_name(diskimage_format format)
 		return "a DMK";
 	case DISKIMAGE_SDF:
 		return "an SDF";
+	case DISKIMAGE_HFE:
+		return "an HFE";
 	case DISKIMAGE_VDK:
 		return "a VDK";
 	default:
