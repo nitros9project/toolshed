@@ -294,6 +294,57 @@ static void test_parse_names(void)
 	ASSERT_EC(EOS_BPNAM, _fx_parse_name("NAME.LONG", name));
 	ASSERT_EC(EOS_BPNAM, _fx_parse_name("BAD NAME", name));
 	ASSERT_EC(EOS_BPNAM, _fx_parse_name("NAME.EXT.MORE", name));
+
+	/* A file can be looked up by the name its entry has, even if FLEX
+	   wouldn't make it. */
+	ASSERT_EC(0, _fx_parse_lookup_name("flex.sys", name));
+	ASSERT_MEM_EQUALS("FLEX\0\0\0\0SYS", name, 11);
+	ASSERT_EC(0, _fx_parse_lookup_name("toolongname.txt", name));
+	ASSERT_MEM_EQUALS("TOOLONGNTXT", name, 11);
+	ASSERT_EC(0, _fx_parse_lookup_name("a*b c.t!", name));
+	ASSERT_MEM_EQUALS("A*B C\0\0\0T!\0", name, 11);
+	ASSERT_EC(0, _fx_parse_lookup_name("9START", name));
+	ASSERT_MEM_EQUALS("9START\0\0\0\0\0", name, 11);
+	ASSERT_EC(EOS_BPNAM, _fx_parse_lookup_name("", name));
+	ASSERT_EC(EOS_BPNAM, _fx_parse_lookup_name(".TXT", name));
+	ASSERT_EC(EOS_BPNAM, _fx_parse_lookup_name("TOO*LONG*.TXT", name));
+	ASSERT_EC(EOS_BPNAM, _fx_parse_lookup_name("A*.LONG", name));
+}
+
+/* Files whose names FLEX wouldn't make, as other systems and damage leave
+   them, can still be read, renamed and deleted, but not made. */
+static void test_odd_names(void)
+{
+	static const u_char star[1] = { '*' };
+	static const u_char spaced[3] = { 'C', ' ', 'D' };
+	flex_path_id path;
+	u_int size;
+
+	fresh_disk(TEST_IMAGE, DISKIMAGE_RAW, 35, 1, 0);
+	fill_pattern(300, 4);
+	ASSERT_EC(0, write_whole(TEST_FILE("AB.TXT"), data, 300));
+	ASSERT_EC(0, write_whole(TEST_FILE("CD.BIN"), data, 10));
+	ASSERT_EC(0, _flex_open(&path, TEST_FILE(""), RW));
+	ASSERT_EC(0, _flex_gs_sector(path, 0, FLEX_DIR_SECTOR, sector));
+	memcpy(&sector[FLEX_DIR_HEADER + 1], star, sizeof(star));
+	memcpy(&sector[FLEX_DIR_HEADER + FX_ENTRY_SIZE], spaced, sizeof(spaced));
+	ASSERT_EC(0, _flex_ss_sector(path, 0, FLEX_DIR_SECTOR, sector));
+	_flex_close(path);
+
+	ASSERT("the file reads", file_matches(TEST_FILE("A*.TXT"), 300, 4));
+	ASSERT("its name matches whatever its case", file_matches(TEST_FILE("a*.txt"), 300, 4));
+	ASSERT_EC(EOS_PNNF, _flex_open(&path, TEST_FILE("AB.TXT"), FAM_READ));
+	ASSERT_EC(EOS_BPNAM, _flex_create(&path, TEST_FILE("A*.TXT"), FAM_WRITE));
+	size = sizeof(back);
+	ASSERT_EC(0, read_whole(TEST_FILE("C D.BIN"), back, &size));
+	ASSERT_EQUALS(252, size);
+
+	ASSERT_EC(0, _flex_rename(TEST_FILE("A*.TXT"), "GOOD"));
+	ASSERT("the renamed file reads", file_matches(TEST_FILE("GOOD.TXT"), 300, 4));
+	ASSERT_EC(0, _flex_kill(TEST_FILE("C D.BIN")));
+	ASSERT_EC(EOS_PNNF, _flex_open(&path, TEST_FILE("C D.BIN"), FAM_READ));
+	ASSERT_EQUALS(1, check_disk(TEST_IMAGE));
+	remove(TEST_IMAGE);
 }
 
 /* A blank disk is laid out as NEWDISK lays it out. */
@@ -1028,7 +1079,8 @@ static void test_access_modes(void)
 	ASSERT_EC(EOS_BPNAM, _flex_create(&path, TEST_FILE(""), FAM_WRITE));
 	ASSERT_EC(EOS_FNA, _flex_open(&path, TEST_FILE("M.BIN"), FAM_DIR | FAM_READ));
 	ASSERT_EC(EOS_BPNAM, _flex_open(&path, TEST_IMAGE, FAM_READ));
-	ASSERT_EC(EOS_BPNAM, _flex_open(&path, TEST_FILE("BAD NAME"), FAM_READ));
+	ASSERT_EC(EOS_PNNF, _flex_open(&path, TEST_FILE("BAD NAME"), FAM_READ));
+	ASSERT_EC(EOS_BPNAM, _flex_open(&path, TEST_FILE("BAD NAME!!"), FAM_READ));
 	remove(TEST_IMAGE);
 }
 
@@ -1950,6 +2002,7 @@ static void test_putldr_refuses(void)
 int main(void)
 {
 	RUN(test_parse_names);
+	RUN(test_odd_names);
 	RUN(test_dskinit_layout);
 	RUN(test_dskinit_sizes);
 	RUN(test_dskinit_records_flex_layout);

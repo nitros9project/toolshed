@@ -56,6 +56,40 @@ error_code _fx_parse_name(const char *name, u_char *filename_and_extension)
 	return *p == '\0' ? 0 : EOS_BPNAM;
 }
 
+/* A name that FLEX wouldn't make can still be in a directory, from another
+   system or a damaged disk.  So that such a file can be found, a name that
+   isn't valid is taken as the directory has it: up to 8 characters of any
+   kind before the first ".", and up to 3 after. */
+error_code _fx_parse_lookup_name(const char *name, u_char *filename_and_extension)
+{
+	const char *dot;
+	size_t length, extension_length, i;
+
+	if (_fx_parse_name(name, filename_and_extension) == 0)
+	{
+		return 0;
+	}
+
+	dot = strchr(name, '.');
+	length = dot == NULL ? strlen(name) : (size_t)(dot - name);
+	extension_length = dot == NULL ? 0 : strlen(dot + 1);
+	if (length == 0 || length > 8 || extension_length > 3)
+	{
+		return EOS_BPNAM;
+	}
+
+	memset(filename_and_extension, 0, 11);
+	for (i = 0; i < length; i++)
+	{
+		filename_and_extension[i] = (u_char)toupper((unsigned char)name[i]);
+	}
+	for (i = 0; i < extension_length; i++)
+	{
+		filename_and_extension[8 + i] = (u_char)toupper((unsigned char)dot[1 + i]);
+	}
+	return 0;
+}
+
 int _flex_entry_in_use(const flex_dir_entry *entry)
 {
 	return entry->filename[0] != FLEX_ENTRY_UNUSED && !(entry->filename[0] & FLEX_ENTRY_DELETED);

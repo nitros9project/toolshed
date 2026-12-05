@@ -399,8 +399,22 @@ void test_copy_disk_full_leaves_nothing()
 	remove("test-full.dat");
 }
 
+/* Names from disk images are made ones the host can hold. */
+static void test_host_safe_name(void)
+{
+	char name[] = "A/B\001\303.T*T";
+
+	TSHostSafeName(name);
+#ifdef WIN32
+	ASSERT_STRING_EQUALS("A_B__.T_T", name);
+#else
+	ASSERT_STRING_EQUALS("A_B__.T*T", name);
+#endif
+}
+
 int main()
 {
+	RUN(test_host_safe_name);
 	RUN(test_native2coco);
 	RUN(test_coco2native);
 	RUN(test_via_disk_image);
