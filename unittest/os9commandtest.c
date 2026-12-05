@@ -1035,6 +1035,107 @@ void test_os9_gen_on_full_format()
 	remove("test_gap_track.bin");
 }
 
+static void write_filled(const char *pathname, int fill, size_t size)
+{
+	static u_char data[4608];
+	FILE *fp = fopen(pathname, "wb");
+
+	if (fp == NULL)
+		return;
+	memset(data, fill, size);
+	fwrite(data, 1, size, fp);
+	fclose(fp);
+}
+
+/* The DragonDOS boot area is LSN 2-17 and the root directory follows it, so
+   gen -d refuses a kernel track of more than 16 sectors and the image keeps
+   its root directory.  A 16 sector track still goes in. */
+void test_os9_gen_dragon_track_size()
+{
+	const char *image = "test_gen_dragon.dsk";
+	static char output[1024];
+	u_char lsn0[256], before[256], after[256];
+	long dir;
+	FILE *fp;
+	int status;
+
+	remove(image);
+	status = system("../os9/os9 format -q -e -t40 -ds -dd -dr test_gen_dragon.dsk > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+	fp = fopen(image, "rb");
+	fread(lsn0, 1, sizeof(lsn0), fp);
+	dir = int3(((lsn0_sect *) lsn0)->dd_dir) * 256L;
+	fseek(fp, dir, SEEK_SET);
+	fread(before, 1, sizeof(before), fp);
+	fclose(fp);
+	ASSERT_EQUALS(18 * 256L, dir);
+
+	write_filled("test_gen_dragon_track.bin", 0x4F, 16 * 256 + 48);
+	status = run_command_timed("../os9/os9 gen -d -t=test_gen_dragon_track.bin test_gen_dragon.dsk",
+				   20, output, sizeof(output));
+	ASSERT_NEQUALS(COMMAND_CRASHED, status);
+	ASSERT_NEQUALS(0, status);
+	ASSERT("says it is the Dragon boot area", strstr(output, "Dragon boot area") != NULL);
+
+	fp = fopen(image, "rb");
+	fseek(fp, dir, SEEK_SET);
+	fread(after, 1, sizeof(after), fp);
+	fclose(fp);
+	ASSERT_MEM_EQUALS(before, after, sizeof(after));
+
+	write_filled("test_gen_dragon_track.bin", 0x4F, 16 * 256);
+	write_filled("test_gen_dragon_boot.bin", 0x87, 1024);
+	status = run_command_timed("../os9/os9 gen -d -t=test_gen_dragon_track.bin "
+				   "-b=test_gen_dragon_boot.bin test_gen_dragon.dsk",
+				   20, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+
+	/* the image is still readable: OS9Boot is listed and LSN0 points at it */
+	status = run_command_timed("../os9/os9 dir test_gen_dragon.dsk",
+				   20, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("lists OS9Boot", strstr(output, "OS9Boot") != NULL);
+	fp = fopen(image, "rb");
+	fread(lsn0, 1, sizeof(lsn0), fp);
+	fclose(fp);
+	ASSERT("dd_bt is set", int3(((lsn0_sect *) lsn0)->dd_bt) != 0);
+	ASSERT_EQUALS(1024, int2(((lsn0_sect *) lsn0)->dd_bsz));
+
+	remove(image);
+	remove("test_gen_dragon_track.bin");
+	remove("test_gen_dragon_boot.bin");
+}
+
+/* When OS9Boot can't be made (here the root directory is damaged), gen
+   gives the error and does not crash. */
+void test_os9_gen_create_error()
+{
+	const char *image = "test_gen_bad.dsk";
+	static char output[1024];
+	static u_char junk[256];
+	FILE *fp;
+	int status;
+
+	remove(image);
+	status = system("../os9/os9 format -q -e -t40 -ds -dd -dr test_gen_bad.dsk > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+	memset(junk, 0xFF, sizeof(junk));
+	fp = fopen(image, "r+b");
+	fseek(fp, 18 * 256L, SEEK_SET);
+	fwrite(junk, 1, sizeof(junk), fp);
+	fclose(fp);
+
+	write_filled("test_gen_bad_boot.bin", 0x87, 1024);
+	status = run_command_timed("../os9/os9 gen -d -b=test_gen_bad_boot.bin test_gen_bad.dsk",
+				   20, output, sizeof(output));
+	ASSERT_NEQUALS(COMMAND_CRASHED, status);
+	ASSERT_NEQUALS(0, status);
+	ASSERT("gives the create error", strstr(output, "creating") != NULL);
+
+	remove(image);
+	remove("test_gen_bad_boot.bin");
+}
+
 #define REAL_OS9 "\"../../../unittest/testdata/os9 files mame.dmk\""
 #define REAL_OS9_OUTPUT "test_real_os9.txt"
 
@@ -2298,6 +2399,8 @@ int main()
 	RUN(test_os9_raw_extend_of_quick_format);
 	RUN(test_os9_gen_on_quick_format);
 	RUN(test_os9_gen_on_full_format);
+	RUN(test_os9_gen_dragon_track_size);
+	RUN(test_os9_gen_create_error);
 	RUN(test_os9_free_of_real_disk);
 	RUN(test_os9_dir_extended_of_real_disk);
 	RUN(test_os9_dir_extended_missing_fd);
