@@ -6,6 +6,7 @@
 
 * **FLEX support**: Added `libflex` and the `cflex` utility for formatting disks, managing files and their protection, and inspecting FLEX images, with FLEX text translation and binary file decoding. Reads raw images with short or padded track 0, and JVC, VDK, DMK and SDF images, and is integrated with `libcoco`, `cocofuse` and the `info` filesystem report.
 * **FLEX boot disks**: Added `cflex gen`, which makes a double density FLEX disk boot on the Color Computer with `RUN "FLEX"`, laid out as FHL's PUTLDR and LINK lay it out, with ToolShed's own FLEX.BAS and loader. Tested by booting FHL Color FLEX 5.0 in MAME.
+* **FLEX disk checks**: Added `cflex check` and `_flex_check`, which follow the directory, every file and the free chain, and report sectors in two chains or in none, files whose chains, record numbers or random file maps disagree with their directory entries, and a free chain that disagrees with the SIR.
 * **Disk image creation**: Added `_diskimage_create_ex`, which can make DMK and SDF images with a single density track 0, or every track single density, and sector numbers that carry on across the second side, as FLEX disks need.
 
 ## [v2.7.0] - 2026-11-19

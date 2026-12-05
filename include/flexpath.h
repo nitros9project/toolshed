@@ -294,6 +294,59 @@ error_code _flex_ss_sector(flex_path_id path, u_int track, u_int sector, const v
    before then. */
 error_code _flex_count_free_chain(flex_path_id path, u_int *sectors);
 
+/* What a sector is used for, in a problem _flex_check finds */
+#define FLEX_USE_DIRECTORY	1
+#define FLEX_USE_FILE		2
+#define FLEX_USE_FREE		3
+
+typedef enum
+{
+	FLEX_CHECK_OFF_DISK,	/* a chain leads to track, sector, which the disk doesn't have */
+	FLEX_CHECK_UNREADABLE,	/* track, sector can't be read, with error.  After EOS_CRC the
+				   chain is followed on, with the data as recorded. */
+	FLEX_CHECK_LOOP,	/* a chain leads back to track, sector, already in it */
+	FLEX_CHECK_SHARED,	/* track, sector is in the chain of other_use too, and other_name
+				   if that is a file */
+	FLEX_CHECK_SHORT,	/* a file's chain, or the free chain, ends with found sectors,
+				   not expected.  For the free chain, at track, sector, before
+				   the last free sector the SIR names. */
+	FLEX_CHECK_LONG,	/* a file's last sector links on, to track, sector */
+	FLEX_CHECK_END,		/* a file's last sector, track, sector, isn't its entry's last */
+	FLEX_CHECK_RECORD,	/* track, sector has record number found, not expected.  Only
+				   the first in a file is reported. */
+	FLEX_CHECK_MAP,		/* a random file's map has found data sectors, not expected */
+	FLEX_CHECK_FREE_COUNT,	/* the free chain has found sectors; the SIR says expected */
+	FLEX_CHECK_LOST		/* found sectors from track, sector on are in no chain */
+} flex_check_kind;
+
+typedef struct
+{
+	flex_check_kind kind;
+	u_int use;		/* FLEX_USE_ of the chain, or 0 for FLEX_CHECK_LOST */
+	char name[13];		/* the file's NAME.EXT, for FLEX_USE_FILE */
+	u_int other_use;
+	char other_name[13];
+	u_int track;
+	u_int sector;
+	u_int expected;
+	u_int found;
+	error_code error;
+} flex_check_problem;
+
+typedef void (*flex_check_report)(const flex_check_problem *problem, void *context);
+
+/* Check a disk, read only, as FLEX's own utilities would want it.  pathlist
+   names the disk, as "disk,".  The directory's chain is followed, then each
+   file's, as far as its entry's count of sectors, then the free chain to the
+   last free sector the SIR names.  Each sector must be in one chain only.
+   A file's data sectors have record numbers from 1, its last sector links to
+   0,0 and is the last its entry names, and a random file's map holds its data
+   sectors.  The free chain must have as many sectors as the SIR says, and
+   every sector past track 0 must be in a chain.  Each problem is passed to
+   report, which may be NULL, and counted in *problems.  An error is returned
+   only if the disk can't be checked: EOS_BPNAM if pathlist names a file. */
+error_code _flex_check(const char *pathlist, flex_check_report report, void *context, u_int *problems);
+
 /* Text files end lines with a carriage return, and record a run of spaces
    as $09 and a count.  Nuls are padding.  _flex_text_to_native makes lines
    end with a line feed, expands spaces, and drops nul and $18, as FLEX does

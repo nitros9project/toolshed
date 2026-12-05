@@ -10,6 +10,7 @@
 #define CFLEX_USAGE_ERROR 1
 
 int cflexattr(int, char **);
+int cflexcheck(int, char **);
 int cflexcopy(int, char **);
 int cflexdir(int, char **);
 int cflexdsave(int, char **);
