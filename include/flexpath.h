@@ -62,6 +62,7 @@ extern "C" {
 #define FLEX_DIR_ENTRIES	10	/* in each directory sector */
 #define FLEX_DIR_HEADER		16	/* bytes before the first entry */
 #define FLEX_SD_SECTORS		10	/* on each side of a single density track */
+#define FLEX_SD8_SECTORS	15	/* the same, on an 8 inch disk */
 #define FLEX_DD_SECTORS		18	/* on each side of a double density track */
 #define FLEX_RANDOM_MAP_SECTORS	2
 

@@ -1466,6 +1466,121 @@ static void test_raw_track0(void)
 	remove(TEST_IMAGE);
 }
 
+static long file_size(const char *pathname)
+{
+	FILE *fp = fopen(pathname, "rb");
+	long size;
+
+	if (fp == NULL)
+	{
+		return -1;
+	}
+	fseek(fp, 0, SEEK_END);
+	size = ftell(fp);
+	fclose(fp);
+	return size;
+}
+
+/* Put a sector in a raw image whose track 0 is short. */
+static void put_raw_sector(u_char *image, u_int track0, u_int per_track, u_int track, u_int number, const u_char *contents)
+{
+	u_int slot = track == 0 ? number - 1 : track0 + (track - 1) * per_track + number - 1;
+
+	memcpy(&image[slot * 256], contents, 256);
+}
+
+/* Build a raw 8 inch disk of 77 tracks whose track 0 is single density, as
+   FLEX leaves one: a file from the first sector past track 0 to the last
+   sector of the disk, and three sectors free. */
+static long make_8inch_disk(u_char *image, u_int sides)
+{
+	u_int track0 = 15 * sides;
+	u_int per_track = 26 * sides;
+	long size = (long)(track0 + 76 * per_track) * 256;
+	u_char contents[256];
+
+	memset(image, 0, size);
+	memset(contents, 0, sizeof(contents));
+	memcpy(&contents[0x10], "EIGHTINCH", 9);
+	contents[0x1D] = 1;	/* free from 1,2 */
+	contents[0x1E] = 2;
+	contents[0x1F] = 2;	/* to 2,1 */
+	contents[0x20] = 1;
+	contents[0x22] = 3;
+	contents[0x26] = 76;
+	contents[0x27] = (u_char)per_track;
+	put_raw_sector(image, track0, per_track, 0, 3, contents);
+
+	memset(contents, 0, sizeof(contents));
+	memcpy(&contents[16], "EIGHT\0\0\0TXT", 11);
+	contents[16 + 13] = 1;
+	contents[16 + 14] = 1;
+	contents[16 + 15] = 76;
+	contents[16 + 16] = (u_char)per_track;
+	contents[16 + 18] = 2;
+	put_raw_sector(image, track0, per_track, 0, 5, contents);
+
+	memset(contents, 0, sizeof(contents));
+	contents[0] = 76;
+	contents[1] = (u_char)per_track;
+	contents[3] = 1;
+	memcpy(&contents[4], "FIRST", 5);
+	put_raw_sector(image, track0, per_track, 1, 1, contents);
+	memset(contents, 0, sizeof(contents));
+	contents[3] = 2;
+	memcpy(&contents[4], "LAST\r", 5);
+	put_raw_sector(image, track0, per_track, 76, per_track, contents);
+
+	memset(contents, 0, sizeof(contents));
+	contents[0] = 1;
+	contents[1] = 3;
+	put_raw_sector(image, track0, per_track, 1, 2, contents);
+	contents[0] = 2;
+	contents[1] = 1;
+	put_raw_sector(image, track0, per_track, 1, 3, contents);
+	contents[0] = 0;
+	contents[1] = 0;
+	put_raw_sector(image, track0, per_track, 2, 1, contents);
+	return size;
+}
+
+/* An 8 inch disk's single density track 0 has 15 sectors on each side. */
+static void test_raw_track0_8inch(void)
+{
+	static u_char image[(30 + 76 * 52) * 256];
+	flex_path_id path;
+	u_int sides, got, free_sectors;
+
+	for (sides = 1; sides <= 2; sides++)
+	{
+		long size = make_8inch_disk(image, sides);
+
+		write_file(TEST_IMAGE, image, size);
+		got = sizeof(back);
+		ASSERT_EC(0, read_whole(TEST_FILE("EIGHT.TXT"), back, &got));
+		ASSERT_EQUALS(2 * FLEX_DATA_SIZE, got);
+		ASSERT_MEM_EQUALS("FIRST", back, 5);
+		ASSERT_MEM_EQUALS("LAST\r", &back[FLEX_DATA_SIZE], 5);
+		ASSERT_EQUALS(1, check_chains(TEST_IMAGE));
+
+		ASSERT_EC(0, _flex_open(&path, TEST_FILE(""), FAM_READ));
+		ASSERT_EC(0, _flex_count_free_chain(path, &free_sectors));
+		ASSERT_EQUALS(3, free_sectors);
+		_flex_close(path);
+
+		/* New files go where the free chain says, and the image keeps its size. */
+		fill_pattern(3 * FLEX_DATA_SIZE, 20);
+		ASSERT_EC(0, write_whole(TEST_FILE("NEW.BIN"), data, 3 * FLEX_DATA_SIZE));
+		ASSERT_EQUALS(2, check_chains(TEST_IMAGE));
+		ASSERT("the new file reads back", file_matches(TEST_FILE("NEW.BIN"), 3 * FLEX_DATA_SIZE, 20));
+		got = sizeof(back);
+		ASSERT_EC(0, read_whole(TEST_FILE("EIGHT.TXT"), back, &got));
+		ASSERT_MEM_EQUALS("LAST\r", &back[FLEX_DATA_SIZE], 5);
+		ASSERT_EQUALS(size, file_size(TEST_IMAGE));
+	}
+	remove(TEST_IMAGE);
+}
+
 static void test_damaged_chains(void)
 {
 	static u_char image[35 * 18 * 256];
@@ -1976,6 +2091,7 @@ int main(void)
 	RUN(test_random_map_full);
 	RUN(test_dates);
 	RUN(test_raw_track0);
+	RUN(test_raw_track0_8inch);
 	RUN(test_damaged_chains);
 	RUN(test_missing_sectors);
 	RUN(test_identify);

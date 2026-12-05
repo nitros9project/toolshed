@@ -227,18 +227,25 @@ void _fx_set_free_chain(flex_path_id path, u_int first_track, u_int first_sector
 }
 
 /* Track 0 of a raw image is either single density, with 10 sectors on each
-   side, or padded to the size of the others.  Only the image's size tells. */
+   side (15 on an 8 inch disk), or padded to the size of the others.  Only the
+   image's size tells. */
 static u_int raw_track0_slots(u_int max_sector, u_int slots)
 {
-	u_int single = (max_sector >= 2 * FLEX_SD_SECTORS && max_sector % 2 == 0) ? 2 * FLEX_SD_SECTORS : FLEX_SD_SECTORS;
+	static const u_int per_side[] = { FLEX_SD_SECTORS, FLEX_SD8_SECTORS };
+	u_int i;
 
-	if (max_sector <= single || slots % max_sector == 0)
+	if (slots % max_sector == 0)
 	{
 		return max_sector;
 	}
-	if (slots >= single && (slots - single) % max_sector == 0)
+	for (i = 0; i < sizeof(per_side) / sizeof(per_side[0]); i++)
 	{
-		return single;
+		u_int single = (max_sector >= 2 * per_side[i] && max_sector % 2 == 0) ? 2 * per_side[i] : per_side[i];
+
+		if (single < max_sector && slots >= single && (slots - single) % max_sector == 0)
+		{
+			return single;
+		}
 	}
 	return max_sector;
 }
