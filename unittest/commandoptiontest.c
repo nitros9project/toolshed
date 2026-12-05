@@ -53,7 +53,7 @@ void test_unknown_option_fails()
 		{"decb", "attr binbust copy dir dsave dskini dump free fstat hdbconv info kill list rename reveal"},
 		{"os9", "attr cmp copy dcheck del deldir dir dsave dump free fstat gen id ident info list makdir modbust padrom rename reveal"},
 		{"dgndos", "attr copy dir dsave dskinit dump free fstat info kill list rename reveal"},
-		{"cflex", "attr copy dir dsave dskinit dump free fstat gen info kill list rename"},
+		{"cflex", "attr check copy dir dsave dskinit dump free fstat gen info kill list rename"},
 	};
 	char output[1024];
 	char commands[256];

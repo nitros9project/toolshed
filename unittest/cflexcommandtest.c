@@ -499,6 +499,42 @@ static void test_free_reports_damage(void)
 	clean_up();
 }
 
+static void test_check(void)
+{
+	FILE *fp;
+
+	clean_up();
+	ASSERT_RUN(0, FLEXCMD "dskinit " TEST_IMAGE);
+	write_native(NATIVE_FILE, 1000);
+	ASSERT_RUN(0, FLEXCMD "copy " NATIVE_FILE " " TEST_IMAGE ",A.BIN");
+	ASSERT_RUN(0, FLEXCMD "check " TEST_IMAGE CAPTURE);
+	read_output();
+	ASSERT_STRING_EQUALS(TEST_IMAGE ": no problems found.\n", output);
+
+	/* Give A.BIN's second sector, track 1 sector 2, record number 9. */
+	fp = fopen(TEST_IMAGE, "r+b");
+	fseek(fp, (10 + 1) * 256 + 3, SEEK_SET);
+	fputc(9, fp);
+	fclose(fp);
+	ASSERT_RUN(1, FLEXCMD "check " TEST_IMAGE CAPTURE);
+	read_output();
+	ASSERT_STRING_EQUALS("A.BIN: track 1 sector 2 is record 9, not 2.\n"
+			     TEST_IMAGE ": 1 problem found.\n", output);
+
+	/* Say there are more free sectors than the chain has. */
+	fp = fopen(TEST_IMAGE, "r+b");
+	fseek(fp, 2 * 256 + 0x22, SEEK_SET);
+	fputc(0x60, fp);
+	fclose(fp);
+	ASSERT_RUN(1, FLEXCMD "ch " TEST_IMAGE CAPTURE);
+	read_output();
+	ASSERT("the count is reported", strstr(output, "The free chain has 336 sectors, not 352 as the SIR says.\n") != NULL);
+	ASSERT("both are counted", strstr(output, TEST_IMAGE ": 2 problems found.\n") != NULL);
+
+	ASSERT_RUN(EOS_PNNF, FLEXCMD "check flexcmd_missing.dsk" QUIET);
+	clean_up();
+}
+
 static void test_dsave(void)
 {
 	long size;
@@ -589,6 +625,7 @@ int main(void)
 	RUN(test_fstat_binary);
 	RUN(test_kill_and_rename);
 	RUN(test_free_reports_damage);
+	RUN(test_check);
 	RUN(test_dsave);
 	RUN(test_copy_keeps_random_and_dates);
 	RUN(test_gen);

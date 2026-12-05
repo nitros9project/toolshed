@@ -31,6 +31,7 @@ struct cmdtbl
 
 static struct cmdtbl table[] = {
 	{cflexattr, "attr", "at", "Display or modify file attributes."},
+	{cflexcheck, "check", "ch", "Check the directory, files and free chain."},
 	{cflexcopy, "copy", "cp", "Copy files between images and native files."},
 	{cflexdir, "dir", "dr", "List the contents of a directory."},
 	{cflexdsave, "dsave", "ds", "Copy the contents of a directory or device."},

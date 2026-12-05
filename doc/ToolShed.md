@@ -85,6 +85,7 @@ ToolShed v2.7.0
   * [RENAME](#rename_dgndos) - Give a file a new filename
 * [cflex](#cflex) - Manipulate FLEX formatted disk images
   * [ATTR](#attr_cflex) - Display or change the protection of files
+  * [CHECK](#check_cflex) - Check the directory, files and free chain of an image
   * [COPY](#copy_cflex) - Copy one or more files to a target file or directory
   * [DIR](#dir_cflex) - Display the contents of a disk's directory
   * [DSAVE](#dsave_cflex) - Copy the contents of a disk or directory
@@ -2294,6 +2295,34 @@ These are the protections of FLEX's PROT command. With no options, each file's p
 
     cflex attr -w -d disk.dsk,FLEX.SYS
     cflex attr -x disk.dsk,FLEX.SYS
+
+---
+
+<h3 id="check_cflex">CHECK - Check the directory, files and free chain of an image</h3>
+
+#### Syntax and Scope
+
+    check {[<opts>]} {<disk> [<...>]} {[<opts>]}
+
+#### Description
+
+The directory's chain is followed, then each file's, as far as its directory entry's count of sectors, then the free chain, to the last free sector the SIR names. Nothing is changed. Each problem found is reported:
+
+* a chain that leads off the disk, to a sector that can't be read, or back to a sector it already has
+* a sector in two chains, such as two files' or a file's and the free chain's
+* a file with fewer sectors than its entry says, whose last sector links on, or whose last sector isn't the one its entry names
+* a data sector whose record number isn't its place in the file, counting from 1; only the first in each file is reported. A random file's two map sectors come first and aren't counted.
+* a random file whose map holds a different number of data sectors than the file has
+* a free chain that ends before the SIR's last free sector, or has a different number of sectors than the SIR says
+* sectors past track 0 that are in no chain, a run at a time
+
+The exit status is 1 if a problem was found.
+
+    S.BIN: track 1 sector 19 is record 7, not 2.
+    S.BIN has 7 sectors, not 12.
+    T.BIN and S.BIN both have track 1 sector 19.
+    11 sectors from track 1 sector 2 are in no chain.
+    disk.dsk: 4 problems found.
 
 ---
 
