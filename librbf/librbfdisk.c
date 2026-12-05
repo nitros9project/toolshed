@@ -32,15 +32,16 @@ typedef struct
  *
  * Find the sector holding the byte 'offset' bytes past the start of 'lsn'.
  *
- * A raw image keeps the unused slots of a short track 0 and has no tracks or
- * sides of its own, so it is addressed by slot whatever the disk's layout. Its
- * sectors are always 256 bytes, so a larger LSN spans several.
+ * A raw image keeps the unused slots of a short track 0, unless it is packed,
+ * and has no tracks or sides of its own, so it is addressed by slot whatever
+ * the disk's layout. Its sectors are always 256 bytes, so a larger LSN spans
+ * several.
  */
 static error_code locate(os9_path_id path, long long lsn, u_int offset, sector_address *address)
 {
 	if (path->raw_image)
 	{
-		long long slot = lsn >= path->t0s ? lsn + path->spt - path->t0s : lsn;
+		long long slot = lsn >= path->t0s && !path->packed_track0 ? lsn + path->spt - path->t0s : lsn;
 
 		slot = slot * (path->bps / RAW_SECTOR_SIZE) + offset / RAW_SECTOR_SIZE;
 		address->cylinder = (u_int) (slot / RAW_SECTORS_PER_TRACK);

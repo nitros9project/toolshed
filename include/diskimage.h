@@ -84,6 +84,7 @@ typedef struct
 	int uniform;			/* every track has the same sectors */
 	int write_protected;		/* the image's write protect flag */
 	int extendable;			/* writes can grow the image */
+	int packed_track0;		/* a raw image leaves out a short track 0's unused slots */
 } diskimage_geometry;
 
 /* diskimage_sector_info flags */

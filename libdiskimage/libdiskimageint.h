@@ -80,6 +80,7 @@ struct _diskimage_path
 	u_int raw_track0;
 	u_int raw_missing;
 	long long raw_slots;	/* whole sectors in the file */
+	u_int raw_packed_t0s;	/* track 0's sectors if the file leaves out its unused slots */
 
 	/* Other images */
 	di_sector *table;
