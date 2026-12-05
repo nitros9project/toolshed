@@ -1040,6 +1040,8 @@ static void write_filled(const char *pathname, int fill, size_t size)
 	static u_char data[4608];
 	FILE *fp = fopen(pathname, "wb");
 
+	if (fp == NULL)
+		return;
 	memset(data, fill, size);
 	fwrite(data, 1, size, fp);
 	fclose(fp);
@@ -1087,6 +1089,17 @@ void test_os9_gen_dragon_track_size()
 				   "-b=test_gen_dragon_boot.bin test_gen_dragon.dsk",
 				   20, output, sizeof(output));
 	ASSERT_EQUALS(0, status);
+
+	/* the image is still readable: OS9Boot is listed and LSN0 points at it */
+	status = run_command_timed("../os9/os9 dir test_gen_dragon.dsk",
+				   20, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("lists OS9Boot", strstr(output, "OS9Boot") != NULL);
+	fp = fopen(image, "rb");
+	fread(lsn0, 1, sizeof(lsn0), fp);
+	fclose(fp);
+	ASSERT("dd_bt is set", int3(((lsn0_sect *) lsn0)->dd_bt) != 0);
+	ASSERT_EQUALS(1024, int2(((lsn0_sect *) lsn0)->dd_bsz));
 
 	remove(image);
 	remove("test_gen_dragon_track.bin");

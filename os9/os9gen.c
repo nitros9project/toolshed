@@ -254,6 +254,14 @@ static int do_os9gen(char **argv, char *device, char *bootfile,
             _coco_close(cpath);
         }
 
+        if (boottrack_len > (u_int) boottrack_max(hwtype))
+        {
+            fprintf(stderr, "%s: kernel trackfile '%s' is %u bytes, more than the %d bytes of the %s boot area\n",
+                    argv[0], trackfile, boottrack_len, boottrack_max(hwtype),
+                    hwtype->startlsn == 2 ? "Dragon" : "CoCo");
+            return (1);
+        }
+
         /* Open target device raw to write the kernel trackfile */
         snprintf(buffer, sizeof(buffer), "%s,@", device);
         ec = _coco_open(&opath, buffer, FAM_READ | FAM_WRITE);
@@ -277,7 +285,7 @@ static int do_os9gen(char **argv, char *device, char *bootfile,
 			return 1;
 		}
 				
-		if ((startlsn + 18) > int3(opath->path.os9->lsn0->dd_tot))
+		if ((startlsn + boottrack_max(hwtype) / 256) > int3(opath->path.os9->lsn0->dd_tot))
 		{
 			printf("\n");
 			fprintf(stderr,
@@ -299,15 +307,6 @@ static int do_os9gen(char **argv, char *device, char *bootfile,
 
 		u_int sectorSize = opath->path.os9->bps;
 		u_int clusterSize = int2(opath->path.os9->lsn0->dd_bit);
-
-		if (boottrack_len > (u_int) boottrack_max(hwtype))
-		{
-			fprintf(stderr, "%s: kernel trackfile '%s' is %u bytes, more than the %d bytes of the %s boot area\n",
-				argv[0], trackfile, boottrack_len, boottrack_max(hwtype),
-				hwtype->startlsn == 2 ? "Dragon" : "CoCo");
-			_coco_close(opath);
-			return (1);
-		}
 
         /* Write boot track data out to target using actual read length */
         _coco_seek(opath, startlsn * 256, SEEK_SET);
