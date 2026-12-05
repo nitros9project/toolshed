@@ -23,7 +23,7 @@ static error_code open_file(flex_path_id *path, const char *pathlist)
 	{
 		u_char name[11];
 
-		ec = _fx_parse_name(new_path->filename, name);
+		ec = _fx_parse_lookup_name(new_path->filename, name);
 		if (ec == 0)
 		{
 			ec = _fx_find_file(new_path, name, &new_path->entry_track, &new_path->entry_sector,

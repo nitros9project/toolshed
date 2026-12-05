@@ -148,7 +148,17 @@ static error_code do_dsave(const ts_dsave_options *options, const char *runner, 
 	while (ec == 0 && _coco_readdir(sourcePath, &dirent) == 0)
 	{
 		u_char direntry_name_buffer[255];
+		char target_name[255];
+
 		_coco_ncpy_name(&dirent, direntry_name_buffer, 255);
+
+		/* The name in the target, which on the host must be one it can
+		   hold. */
+		strcpy(target_name, (const char *) direntry_name_buffer);
+		if (strchr(target, ',') == NULL)
+		{
+			TSHostSafeName(target_name);
+		}
 
 		if ((direntry_name_buffer[0] != '\0')
 		    && (direntry_name_buffer[0] != 255)
@@ -203,12 +213,12 @@ static error_code do_dsave(const ts_dsave_options *options, const char *runner, 
 				if (strcmp(target, "/") == 0)
 				{
 					length = snprintf(newTarget, sizeof(newTarget), "%s%s",
-							  dst_path_separator, direntry_name_buffer);
+							  dst_path_separator, target_name);
 				}
 				else
 				{
 					length = snprintf(newTarget, sizeof(newTarget), "%s%s%s", target,
-							  dst_path_separator, direntry_name_buffer);
+							  dst_path_separator, target_name);
 				}
 				if (length < 0 || (size_t) length >= sizeof(newTarget))
 				{
@@ -263,7 +273,7 @@ static error_code do_dsave(const ts_dsave_options *options, const char *runner, 
 				}
 
 				escaped_source = ShellEscapePath(source, src_path_separator, direntry_name_buffer);
-				escaped_dest = ShellEscapePath(target, dst_path_separator, direntry_name_buffer);
+				escaped_dest = ShellEscapePath(target, dst_path_separator, (const u_char *) target_name);
 
 				if (escaped_source == NULL || escaped_dest == NULL)
 				{

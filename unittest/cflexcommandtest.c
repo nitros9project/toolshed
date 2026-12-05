@@ -120,6 +120,8 @@ static void clean_up(void)
 	remove(NATIVE_OTHER);
 	remove(NATIVE_TEXT);
 	remove(NATIVE_DIR "/" NATIVE_FILE);
+	remove(NATIVE_DIR "/A_.BIN");
+	remove(NATIVE_DIR "/B.BIN");
 	rmdir(NATIVE_DIR);
 	remove(TEST_DSAVE);
 }
@@ -517,6 +519,41 @@ static void test_dsave(void)
 	clean_up();
 }
 
+/* A file whose name FLEX wouldn't make is copied out under a name the host
+   can hold, and doesn't stop dsave. */
+static void test_dsave_odd_names(void)
+{
+	FILE *fp;
+	long size;
+
+	clean_up();
+	ASSERT_RUN(0, FLEXCMD "dskinit " TEST_IMAGE);
+	write_native(NATIVE_FILE, 1000);
+	ASSERT_RUN(0, FLEXCMD "copy " NATIVE_FILE " " TEST_IMAGE ",AB.BIN");
+	ASSERT_RUN(0, FLEXCMD "copy " NATIVE_FILE " " TEST_IMAGE ",B.BIN");
+	/* Make the first file's name A/. */
+	fp = fopen(TEST_IMAGE, "r+b");
+	fseek(fp, 4 * 256 + 16 + 1, SEEK_SET);
+	fputc('/', fp);
+	fclose(fp);
+	run_status = mkdir(NATIVE_DIR, 0755);
+	ASSERT_EQUALS(0, run_status);
+
+	ASSERT_RUN(0, FLEXCMD "dsave -e -x../cflex/cflex " TEST_IMAGE ", " NATIVE_DIR QUIET);
+	size = file_size(NATIVE_DIR "/A_.BIN", back, sizeof(back));
+	ASSERT_EQUALS(4 * 252, size);
+	ASSERT_MEM_EQUALS(data, back, 1000);
+	size = file_size(NATIVE_DIR "/B.BIN", back, sizeof(back));
+	ASSERT_EQUALS(4 * 252, size);
+
+	remove(NATIVE_DIR "/A_.BIN");
+	ASSERT_RUN(0, FLEXCMD "copy \"" TEST_IMAGE ",a/.bin\" " NATIVE_DIR);
+	size = file_size(NATIVE_DIR "/a_.bin", back, sizeof(back));
+	ASSERT_EQUALS(4 * 252, size);
+	remove(NATIVE_DIR "/a_.bin");
+	clean_up();
+}
+
 /* Other tools reach FLEX disks through libcoco. */
 static void test_other_tools(void)
 {
@@ -590,6 +627,7 @@ int main(void)
 	RUN(test_kill_and_rename);
 	RUN(test_free_reports_damage);
 	RUN(test_dsave);
+	RUN(test_dsave_odd_names);
 	RUN(test_copy_keeps_random_and_dates);
 	RUN(test_gen);
 	RUN(test_other_tools);

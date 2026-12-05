@@ -46,11 +46,20 @@ static int is_directory(char *target)
 }
 
 
-/* This works for both native file paths and image file paths. */
+/* This works for both native file paths and image file paths.  A FLEX disk
+   has no directories, so all of what follows its comma is the name, even a
+   "/" in it. */
 static char *get_filename(char *path)
 {
 	char *a = strchr(path, ',');
-	char *b = strrchr(a == NULL ? path : a, '/');
+	char *b;
+	_path_type type;
+
+	if (a != NULL && _coco_identify_image(path, &type) == 0 && type == FLEX)
+	{
+		return a + 1;
+	}
+	b = strrchr(a == NULL ? path : a, '/');
 
 	if (b != NULL)
 	{
@@ -270,9 +279,21 @@ static error_code copy_file(char *source, char *target, int target_is_directory,
 
 	if (target_is_directory)
 	{
+		char name[256];
+
+		/* A file copied out keeps its name, made one the host can hold. */
+		length = snprintf(name, sizeof(name), "%s", get_filename(source));
+		if (length < 0 || (size_t) length >= sizeof(name))
+		{
+			return EOS_BPNAM;
+		}
+		if (strchr(target, ',') == NULL)
+		{
+			TSHostSafeName(name);
+		}
 		length = snprintf(destination, sizeof(destination), "%s%s%s", target,
 				  (strchr(target, ',') != NULL || target[strlen(target) - 1] == '/') ? "" : "/",
-				  get_filename(source));
+				  name);
 	}
 	else
 	{

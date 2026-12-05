@@ -179,7 +179,10 @@ typedef struct
    a letter, then up to 7 letters, digits, "-" or "_", then optionally "."
    and up to 3 more.  Extra characters in the name part are ignored, but not
    extra characters in the extension.  Names match whatever their case, and
-   new names are made upper case. */
+   new names are made upper case.  A file already on a disk can also be named
+   as its directory entry has it, even if FLEX wouldn't accept the name: up
+   to 8 characters of any kind, then optionally "." and up to 3 more, as
+   "A*B.T!T". */
 
 /* Report whether a file is an image of a FLEX disk: it has a SIR with a
    believable geometry and free chain, and the image is big enough to hold

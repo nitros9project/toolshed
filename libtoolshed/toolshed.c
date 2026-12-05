@@ -1068,3 +1068,21 @@ error_code TSRBFFree(char *file, char *dname, u_int * month, u_int * day,
 
 	return (0);
 }
+
+
+void TSHostSafeName(char *name)
+{
+	for (; *name != '\0'; name++)
+	{
+		unsigned char c = (unsigned char)*name;
+
+		if (c == '/' || c < 0x20 || c >= 0x7F
+#ifdef WIN32
+		    || strchr("\\:*?\"<>|", c) != NULL
+#endif
+		    )
+		{
+			*name = '_';
+		}
+	}
+}
