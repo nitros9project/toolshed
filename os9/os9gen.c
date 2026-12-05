@@ -21,6 +21,13 @@ static int do_os9gen(char **argv, char *device, char *bootfile,
 static struct personality coco = { 18 * 34 };
 static struct personality dragon = { 2 };
 
+/* Most bytes of kernel track: the CoCo track 34 is 18 sectors, the
+   DragonDOS boot area is LSN 2-17 and the root directory follows it. */
+static int boottrack_max(struct personality *hwtype)
+{
+	return hwtype->startlsn == 2 ? 256 * 16 : 256 * 18;
+}
+
 /* Help message */
 static char const *const helpMessage[] = {
 	"Syntax: gen {[<opts>]} {<disk_image>}\n",
@@ -205,7 +212,7 @@ static int do_os9gen(char **argv, char *device, char *bootfile,
             {
                 printf("Using embedded kernel trackfile code found at LSN %d of image '%s'\n", startlsn, trackfile);
                 _coco_seek(cpath, startlsn * 256, SEEK_SET);
-                boottrack_len = 256 * 18;
+                boottrack_len = boottrack_max(hwtype);
                 _coco_read(cpath, boottrack, &boottrack_len);
             }
             else
@@ -293,6 +300,15 @@ static int do_os9gen(char **argv, char *device, char *bootfile,
 		u_int sectorSize = opath->path.os9->bps;
 		u_int clusterSize = int2(opath->path.os9->lsn0->dd_bit);
 
+		if (boottrack_len > (u_int) boottrack_max(hwtype))
+		{
+			fprintf(stderr, "%s: kernel trackfile '%s' is %u bytes, more than the %d bytes of the %s boot area\n",
+				argv[0], trackfile, boottrack_len, boottrack_max(hwtype),
+				hwtype->startlsn == 2 ? "Dragon" : "CoCo");
+			_coco_close(opath);
+			return (1);
+		}
+
         /* Write boot track data out to target using actual read length */
         _coco_seek(opath, startlsn * 256, SEEK_SET);
         size = boottrack_len;
@@ -351,7 +367,7 @@ static int do_os9gen(char **argv, char *device, char *bootfile,
         ec = _coco_create(&opath, buffer, FAM_WRITE, &fstat);
         if (ec != 0)
         {
-            _coco_close(opath);
+            /* opath is not open when the create fails */
             _coco_close(cpath);
             fprintf(stderr, "%s: error %d creating '%s'\n", argv[0], ec, buffer);
             return (ec);
