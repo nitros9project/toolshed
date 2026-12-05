@@ -281,9 +281,14 @@ static void layout_check_dir(t0_layout *layout, u_int lsn, u_int parent, int dep
 	const fd_stats *fd = (const fd_stats *)fd_sector;
 	const os9_dir_entry *entry = (const os9_dir_entry *)sector;
 	u_int entries = DI_RAW_SECTOR_SIZE / sizeof(os9_dir_entry);
-	u_int checked = 0;
+	u_int checked = 0, sectors, used;
 	int i;
 
+	if (layout->faults != 0)
+	{
+		/* One fault settles this layout, so the rest need not be read. */
+		return;
+	}
 	if (layout_read(layout, lsn, fd_sector) != 0 || !plausible_fd(layout, fd_sector) ||
 	    (fd->fd_att & 0x80) == 0)
 	{
@@ -292,7 +297,16 @@ static void layout_check_dir(t0_layout *layout, u_int lsn, u_int parent, int dep
 	}
 	layout_check(layout, lsn, 1);
 
-	for (i = 0; i < NUM_SEGS && checked < 256; i++)
+	/* Only the entries inside the directory's size are real; the rest of
+	   its last sector and cluster can hold anything, such as format's
+	   fill. */
+	used = int4((u_char *)fd->fd_siz) / sizeof(os9_dir_entry);
+	sectors = (used + entries - 1) / entries;
+	if (sectors > 256)
+	{
+		sectors = 256;
+	}
+	for (i = 0; i < NUM_SEGS && checked < sectors; i++)
 	{
 		u_int data = int3((u_char *)fd->fd_seg[i].lsn);
 		u_int count = int2((u_char *)fd->fd_seg[i].num);
@@ -302,7 +316,7 @@ static void layout_check_dir(t0_layout *layout, u_int lsn, u_int parent, int dep
 		{
 			break;
 		}
-		for (n = 0; n < count && checked < 256; n++, data++)
+		for (n = 0; n < count && checked < sectors; n++, data++)
 		{
 			u_int e;
 
@@ -319,12 +333,15 @@ static void layout_check_dir(t0_layout *layout, u_int lsn, u_int parent, int dep
 					entry[1].name[0] == ('.' | 0x80) && int3((u_char *)entry[1].lsn) == lsn;
 
 				layout_check(layout, data, good);
-				if (!good)
+				if (!good || depth == 0)
 				{
+					/* Past the depth limit only the first
+					   sector is checked. */
 					return;
 				}
 			}
-			for (e = checked == 0 ? 2 : 0; e < entries && depth > 0; e++)
+			for (e = checked == 0 ? 2 : 0; e < entries && checked * entries + e < used &&
+			     layout->faults == 0; e++)
 			{
 				u_int file = int3((u_char *)entry[e].lsn);
 				u_char file_fd[DI_RAW_SECTOR_SIZE];
@@ -352,24 +369,27 @@ static void layout_check_dir(t0_layout *layout, u_int lsn, u_int parent, int dep
 }
 
 
-/* Return 1 if the allocation bitmap marks any of the last spt - t0s LSNs as
-   used.  A padded image as long as the file holds none of them, so the image
-   can only be packed.  Only a bitmap on track 0 is read, as it is in the
-   same slots in either layout. */
+/* Return 1 if the allocation bitmap marks as used a cluster that lies wholly
+   in the last spt - t0s LSNs.  A padded image as long as the file holds none
+   of those LSNs, so the image can only be packed.  A cluster that also
+   covers an LSN before them, or one past DD.TOT, does not count: a padded
+   image's file can set its bit, and so can formatting, which marks a last
+   cluster that runs past DD.TOT as used.  Only a bitmap on track 0 is read,
+   as it is in the same slots in either layout. */
 static int bitmap_uses_tail(const t0_layout *layout, const lsn0_sect *lsn0)
 {
 	int is_osk = memcmp(lsn0->dd_sync, "Cruz", 4) == 0;
 	u_int map = is_osk && int4((u_char *)lsn0->dd_maplsn) != 0 ? int4((u_char *)lsn0->dd_maplsn) : 1;
 	u_int spc = int2((u_char *)lsn0->dd_bit);
-	u_int lsn;
+	u_int cluster;
 
 	if (spc == 0)
 	{
 		return 0;
 	}
-	for (lsn = layout->total - (layout->spt - layout->t0s); lsn < layout->total; lsn++)
+	for (cluster = (layout->total - (layout->spt - layout->t0s) + spc - 1) / spc;
+	     (unsigned long long)(cluster + 1) * spc <= layout->total; cluster++)
 	{
-		u_int cluster = lsn / spc;
 		u_int byte = cluster / 8;
 		u_char sector[DI_RAW_SECTOR_SIZE];
 
@@ -418,9 +438,13 @@ static u_int raw_packed_track0(diskimage_id disk, const lsn0_sect *lsn0, long lo
 	}
 
 	layout_check_dir(&packed, int3((u_char *)lsn0->dd_dir), int3((u_char *)lsn0->dd_dir), 2);
+	if (packed.beyond == 0 || packed.faults != 0)
+	{
+		return 0;
+	}
 	layout_check_dir(&padded, int3((u_char *)lsn0->dd_dir), int3((u_char *)lsn0->dd_dir), 2);
 
-	return packed.beyond != 0 && packed.faults == 0 && padded.faults != 0 ? packed.t0s : 0;
+	return padded.faults != 0 ? packed.t0s : 0;
 }
 
 

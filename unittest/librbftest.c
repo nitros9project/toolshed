@@ -1576,6 +1576,11 @@ static void packed_short_t0(int spt, int t0s)
 	ec = _os9_close(p);
 	ASSERT_EQUALS(0, ec);
 
+	/* A directory's sectors past its entries keep format's fill, which
+	 * must not be read as entries. */
+	ec = _os9_makdir("test_padded_t0.dsk,dir");
+	ASSERT_EQUALS(0, ec);
+
 	ec = pack_short_t0(padded, packed, spt, t0s, bps);
 	ASSERT_EQUALS(0, ec);
 
@@ -1660,16 +1665,18 @@ static long file_length(const char *name)
  * With 'last_fd' clear, a file's data ends in the last slot, and nothing past
  * T0S tells the layouts apart, so the image is taken as padded. With it set,
  * a second file's descriptor is in the last slot, where only the padded
- * layout reads it as one.
+ * layout reads it as one. With a cluster size above 1, the bitmap can mark a
+ * cluster that reaches into the last spt - t0s LSNs: the one holding the
+ * file's last sector, and a last cluster that runs past DD.TOT.
  */
-static void grown_padded_short_t0(int spt, int t0s, int last_fd)
+static void grown_padded_short_t0(int spt, int t0s, int cluster, int last_fd)
 {
 	const char *image = "test_grown_t0.dsk";
 	const int bps = 256, missing = spt - t0s;
 	os9_path_id p;
 	error_code ec;
 	fd_stats fd;
-	int clusterSize = 1, lsn, i;
+	int clusterSize = cluster, lsn, i;
 	unsigned int totalSectors, totalBytes;
 	u_int size;
 	char *data, *actual;
@@ -1677,6 +1684,7 @@ static void grown_padded_short_t0(int spt, int t0s, int last_fd)
 	ec = _os9_format((char *) image, 0, 4, spt, t0s, 1, bps, &clusterSize, "Grown T0",
 			 8, 0, 0, 0, 0, 0, 3, &totalSectors, &totalBytes);
 	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(cluster, clusterSize);
 	ASSERT("the image starts short of DD.TOT", file_length(image) < (long) totalSectors * bps);
 
 	/* Find where the file's data starts, then size it to end in the image's
@@ -1736,13 +1744,19 @@ static void grown_padded_short_t0(int spt, int t0s, int last_fd)
 	ASSERT_EQUALS(0, ec);
 }
 
-/* Both the case the raw image layer has tracks for and one it does not. */
+/* Both the case the raw image layer has tracks for and one it does not, with
+ * clusters of 1, 2 and 4 sectors. */
 void test_os9_grown_padded_short_t0()
 {
-	grown_padded_short_t0(16, 13, 0);
-	grown_padded_short_t0(18, 14, 0);
-	grown_padded_short_t0(16, 13, 1);
-	grown_padded_short_t0(18, 14, 1);
+	int cluster;
+
+	for (cluster = 1; cluster <= 4; cluster *= 2)
+	{
+		grown_padded_short_t0(16, 13, cluster, 0);
+		grown_padded_short_t0(18, 14, cluster, 0);
+	}
+	grown_padded_short_t0(16, 13, 1, 1);
+	grown_padded_short_t0(18, 14, 1, 1);
 }
 
 /* A packed image whose only file fills the disk, its descriptor on track 0,
