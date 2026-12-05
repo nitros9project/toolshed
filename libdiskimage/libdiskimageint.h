@@ -4,7 +4,8 @@
  * Raw images and JVC images without sector attributes are linear: a
  * sector's position in the file follows from its logical index.  Other
  * images have a table of their logical sectors, built when opened and
- * kept in logical order.
+ * kept in logical order.  For an HFE image the table's positions are bit
+ * cells, not file offsets.
  ********************************************************************/
 #ifndef	_LIBDISKIMAGEINT_H
 #define	_LIBDISKIMAGEINT_H
@@ -21,6 +22,10 @@
 #define DI_MAX_TRACK_IDS	256
 #define DI_HEADER_PROBE		16
 #define DI_MFM_TRACK_SIZE	6250	/* bytes in a double density track at 300 rpm */
+#define DI_DMK_TRACK_HEADER_SIZE	128
+#define DI_HFE_TRACK_SIZE	6272	/* DI_MFM_TRACK_SIZE in whole HFE blocks */
+#define DI_MFM_GAP_BYTE		0x4E
+#define DI_FM_GAP_BYTE		0xFF
 
 /* di_sector flags, beyond the DISKIMAGE_SECTOR_ flags */
 #define DI_FLAG_PUBLIC		(DISKIMAGE_SECTOR_DELETED | DISKIMAGE_SECTOR_CRC_ERROR)
@@ -57,6 +62,10 @@ typedef struct
 #define DI_SDF_WRITE_PROTECT_OFFSET	6
 #define DI_VDK_FLAGS_OFFSET		10
 #define DI_VDK_FLAG_WRITE_PROTECT	0x01
+#define DI_HFE_WRITE_PROTECT_OFFSET	0x14
+#define DI_HFE_WRITE_ALLOWED		0xFF	/* 0x00 is write protected */
+
+typedef struct di_hfe di_hfe;
 
 struct _diskimage_path
 {
@@ -89,6 +98,11 @@ struct _diskimage_path
 	u_int id_capacity;
 	u_int track_size;
 	u_int track_header_size;
+
+	/* HFE images, whose sectors are found in bit cells: a di_sector's
+	   offsets count cells along one side of its track, and its step is
+	   the cells in a decoded byte. */
+	di_hfe *hfe;
 };
 
 typedef struct
@@ -119,6 +133,7 @@ typedef struct
 	int fm_track0_side0;	/* side 0 of track 0 alone is, of sectors_track0 */
 	int span_sides;		/* side 1 sector numbers follow side 0's */
 	int fm_all;		/* every track is single density */
+	u_int track_length;	/* bytes in a DMK track, with its header */
 } di_layout;
 
 /* libdiskimagecreate.c */
@@ -140,6 +155,15 @@ long long di_table_find(diskimage_id disk, u_int cylinder, u_int side, u_int id)
 int di_dmk_probe(const u_char *header, long long file_size);
 error_code di_dmk_load(diskimage_id disk, const u_char *header);
 error_code di_dmk_create(FILE *fd, const di_layout *layout);
+
+/* libdiskimagehfe.c */
+int di_hfe_probe(const u_char *header, long long file_size);
+error_code di_hfe_load(diskimage_id disk);
+void di_hfe_free(diskimage_id disk);
+error_code di_hfe_create(FILE *fd, const di_layout *layout);
+error_code di_hfe_read(diskimage_id disk, const di_sector *sector, u_char *buffer);
+error_code di_hfe_write(diskimage_id disk, const di_sector *sector, const u_char *data);
+void di_hfe_query_byte(diskimage_id disk, long long offset, diskimage_byte_info *info);
 
 /* libdiskimagesdf.c */
 int di_sdf_probe(const u_char *header, long long file_size);

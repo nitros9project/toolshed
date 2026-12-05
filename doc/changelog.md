@@ -6,6 +6,8 @@
 
 * **FLEX support**: Added `libflex` and the `cflex` utility for formatting disks, managing files and their protection, and inspecting FLEX images, with FLEX text translation and binary file decoding. Reads raw images with short or padded track 0, and JVC, VDK, DMK and SDF images, and is integrated with `libcoco`, `cocofuse` and the `info` filesystem report.
 * **FLEX boot disks**: Added `cflex gen`, which makes a double density FLEX disk boot on the Color Computer with `RUN "FLEX"`, laid out as FHL's PUTLDR and LINK lay it out, with ToolShed's own FLEX.BAS and loader. Tested by booting FHL Color FLEX 5.0 in MAME.
+* **HFE images**: `libdiskimage` reads, writes and creates HFE version 1 images (HxC Floppy Emulator, FlashFloppy), so every command that takes a disk image works on them, and `decb dskini`, `os9 format`, `dgndos dskinit` and `cflex dskinit` accept `-fhfe` or a `.hfe` extension. MFM and FM tracks are decoded from their bit cells, single density at either rate, and a sector write encodes the new data and CRC in place with the clock bits at both ends kept valid. New images are 250 kbit/s and 300 rpm, laid out as hxcfe writes them (`#143`).
+* **DMK track length**: The four format commands take `-L<len>` to set the length of each DMK track, and `-Lhfe` for the 6400 bytes a track has after a round trip through HFE, so DMK images made by ToolShed compare equal to converted ones. The extra bytes lengthen gap 4 only (`#143`).
 * **Disk image creation**: Added `_diskimage_create_ex`, which can make DMK and SDF images with a single density track 0, or every track single density, and sector numbers that carry on across the second side, as FLEX disks need.
 
 ## [v2.7.0] - 2026-11-19
