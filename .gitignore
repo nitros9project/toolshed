@@ -50,6 +50,8 @@ build/unix/unittest/test.dsk
 build/unix/unittest/test_alloc.dsk
 build/unix/unittest/empty_file
 gui/quicklook/build/
+build/wx/
+build/diskshed/
 
 # Language file for BBEdit
 compile_commands.json
