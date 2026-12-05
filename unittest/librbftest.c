@@ -1759,6 +1759,130 @@ void test_os9_grown_padded_short_t0()
 	grown_padded_short_t0(18, 14, 1, 1);
 }
 
+/* A growing padded image whose last directory's segment reaches into the last
+ * spt - t0s LSNs, but whose sectors there were never written. The bitmap marks
+ * them used, as allocating a segment does, and the image is exactly DD.TOT
+ * sectors long once the directory's entries fill the sectors before them. The
+ * directory's descriptor is not one in the packed layout, so the image is
+ * still read as padded.
+ */
+static void grown_padded_dir_short_t0(int spt, int t0s)
+{
+	const char *image = "test_grown_t0.dsk";
+	const int bps = 256, missing = spt - t0s, dirSectors = 8;
+	const int entriesPerSector = bps / (int) sizeof(os9_dir_entry);
+	os9_path_id p;
+	error_code ec;
+	fd_stats fd;
+	int clusterSize = 1, lsn, i, files;
+	unsigned int totalSectors, totalBytes;
+	u_int size;
+	char *data, *actual, name[64];
+
+	ec = _os9_format((char *) image, 0, 35, spt, t0s, 1, bps, &clusterSize, "Grown T0",
+			 8, 0, 0, 0, 0, 0, 3, &totalSectors, &totalBytes);
+	ASSERT_EQUALS(0, ec);
+
+	/* A file to free later, so the descriptors of the directory's files go
+	 * before the large file. */
+	ec = _os9_create(&p, "test_grown_t0.dsk,hole", FAM_READ | FAM_WRITE, FAP_READ | FAP_WRITE);
+	ASSERT_EQUALS(0, ec);
+	size = 40 * bps;
+	data = calloc(1, size);
+	ASSERT("buffer", data != NULL);
+	ec = _os9_write(p, data, &size);
+	ASSERT_EQUALS(0, ec);
+	free(data);
+	ec = _os9_close(p);
+	ASSERT_EQUALS(0, ec);
+
+	/* A file that ends just before the directory's descriptor and segment,
+	 * the last 1 + dirSectors LSNs of the disk. */
+	ec = _os9_create(&p, "test_grown_t0.dsk,blob", FAM_READ | FAM_WRITE, FAP_READ | FAP_WRITE);
+	ASSERT_EQUALS(0, ec);
+	size = 1;
+	ec = _os9_write(p, "x", &size);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_gs_fd(p, sizeof(fd), &fd);
+	ASSERT_EQUALS(0, ec);
+	lsn = int3(fd.fd_seg[0].lsn);
+	size = (totalSectors - 1 - dirSectors - lsn) * bps;
+	data = malloc(size);
+	actual = malloc(size);
+	ASSERT("buffers", data != NULL && actual != NULL);
+	for (i = 0; i < (int) size; i++)
+	{
+		data[i] = (char) (i * 11 + i / 256);
+	}
+	ec = _os9_seek(p, 0, SEEK_SET);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_write(p, data, &size);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_gs_fd(p, sizeof(fd), &fd);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_close(p);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(lsn, int3(fd.fd_seg[0].lsn));
+	ASSERT_EQUALS(0, int3(fd.fd_seg[1].lsn));
+
+	ec = _os9_makdir("test_grown_t0.dsk,dir");
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_open(&p, "test_grown_t0.dsk,dir", FAM_DIR | FAM_READ);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(totalSectors - 1 - dirSectors, p->pl_fd_lsn);
+	ec = _os9_gs_fd(p, sizeof(fd), &fd);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_close(p);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(totalSectors - dirSectors, int3(fd.fd_seg[0].lsn));
+	ASSERT_EQUALS(dirSectors, int2(fd.fd_seg[0].num));
+	ec = _os9_delete("test_grown_t0.dsk,hole");
+	ASSERT_EQUALS(0, ec);
+
+	/* Add files until the directory's entries reach the last sector before
+	 * the missing ones, which is the image's last slot. */
+	files = (dirSectors - missing - 1) * entriesPerSector + 1 - 2;
+	for (i = 0; i < files; i++)
+	{
+		snprintf(name, sizeof(name), "test_grown_t0.dsk,dir/f%d", i);
+		ec = _os9_create(&p, name, FAM_READ | FAM_WRITE, FAP_READ | FAP_WRITE);
+		ASSERT_EQUALS(0, ec);
+		ASSERT("descriptor before the large file", p->pl_fd_lsn < (unsigned int) lsn);
+		ec = _os9_close(p);
+		ASSERT_EQUALS(0, ec);
+	}
+	ASSERT_EQUALS((long) totalSectors * bps, file_length(image));
+
+	/* Reopened, it is still padded: the large file reads back from its
+	 * padded slots, and the directory lists every file. */
+	ec = _os9_open(&p, "test_grown_t0.dsk,blob", FAM_READ);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(0, p->packed_track0);
+	memset(actual, 0, size);
+	ec = _os9_read(p, actual, &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_MEM_EQUALS(data, actual, size);
+	ec = _os9_close(p);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(0, short_t0_file_mismatch(image, lsn, data, size, spt, t0s, bps));
+	snprintf(name, sizeof(name), "test_grown_t0.dsk,dir/f%d", files - 1);
+	ec = _os9_open(&p, name, FAM_READ);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_close(p);
+	ASSERT_EQUALS(0, ec);
+
+	free(data);
+	free(actual);
+	ec = remove(image);
+	ASSERT_EQUALS(0, ec);
+}
+
+void test_os9_grown_padded_dir_short_t0()
+{
+	grown_padded_dir_short_t0(16, 13);
+	grown_padded_dir_short_t0(18, 14);
+}
+
 /* A packed image whose only file fills the disk, its descriptor on track 0,
  * so nothing in the file system lies past T0S. The bitmap marks the last
  * sectors used, which a padded image this long cannot hold, so it is packed.
@@ -3536,6 +3660,7 @@ int main()
 	RUN(test_os9_short_t0_segment_io);
 	RUN(test_os9_packed_short_t0);
 	RUN(test_os9_grown_padded_short_t0);
+	RUN(test_os9_grown_padded_dir_short_t0);
 	RUN(test_os9_full_packed_short_t0);
 	RUN(test_os9_68k_short_t0);
 	RUN(test_os9_full_t0_positions_unchanged);

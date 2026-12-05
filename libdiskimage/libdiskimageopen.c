@@ -412,9 +412,9 @@ static int bitmap_uses_tail(const t0_layout *layout, const lsn0_sect *lsn0)
    a short track 0, one that leaves out the track's unused slots so each LSN
    is at its own slot; return 0 if not.  It must hold exactly DD.TOT sectors,
    but a padded image that is still growing can be that long too.  It is
-   packed if the bitmap marks a sector a padded image that long would not
-   hold, or if the file system reads true only as packed.  Otherwise it is
-   taken as padded. */
+   packed if the file system reads true as packed and either the bitmap
+   marks a sector a padded image that long would not hold, or the file
+   system reads true only as packed.  Otherwise it is taken as padded. */
 static u_int raw_packed_track0(diskimage_id disk, const lsn0_sect *lsn0, long long slots)
 {
 	t0_layout packed, padded;
@@ -432,13 +432,18 @@ static u_int raw_packed_track0(diskimage_id disk, const lsn0_sect *lsn0, long lo
 	padded = packed;
 	padded.packed = 0;
 
+	/* A set bit means a cluster was allocated, not written, so the bitmap
+	   counts only if the file system also reads true as packed. */
+	layout_check_dir(&packed, int3((u_char *)lsn0->dd_dir), int3((u_char *)lsn0->dd_dir), 2);
+	if (packed.faults != 0)
+	{
+		return 0;
+	}
 	if (bitmap_uses_tail(&padded, lsn0))
 	{
 		return packed.t0s;
 	}
-
-	layout_check_dir(&packed, int3((u_char *)lsn0->dd_dir), int3((u_char *)lsn0->dd_dir), 2);
-	if (packed.beyond == 0 || packed.faults != 0)
+	if (packed.beyond == 0)
 	{
 		return 0;
 	}
