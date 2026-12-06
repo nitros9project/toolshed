@@ -344,7 +344,9 @@ typedef void (*flex_check_report)(const flex_check_problem *problem, void *conte
    sectors.  The free chain must have as many sectors as the SIR says, and
    every sector past track 0 must be in a chain.  Each problem is passed to
    report, which may be NULL, and counted in *problems.  An error is returned
-   only if the disk can't be checked: EOS_BPNAM if pathlist names a file. */
+   only if the disk can't be checked: EOS_BPNAM if pathlist names a file, and
+   EOS_WT if the image is smaller than the disk its SIR describes, as an
+   erased image is. */
 error_code _flex_check(const char *pathlist, flex_check_report report, void *context, u_int *problems);
 
 /* Text files end lines with a carriage return, and record a run of spaces

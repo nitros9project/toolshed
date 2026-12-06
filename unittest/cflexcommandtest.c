@@ -516,7 +516,7 @@ static void test_check(void)
 	fseek(fp, (10 + 1) * 256 + 3, SEEK_SET);
 	fputc(9, fp);
 	fclose(fp);
-	ASSERT_RUN(1, FLEXCMD "check " TEST_IMAGE CAPTURE);
+	ASSERT_RUN(2, FLEXCMD "check " TEST_IMAGE CAPTURE);
 	read_output();
 	ASSERT_STRING_EQUALS("A.BIN: track 1 sector 2 is record 9, not 2.\n"
 			     TEST_IMAGE ": 1 problem found.\n", output);
@@ -526,12 +526,28 @@ static void test_check(void)
 	fseek(fp, 2 * 256 + 0x22, SEEK_SET);
 	fputc(0x60, fp);
 	fclose(fp);
-	ASSERT_RUN(1, FLEXCMD "ch " TEST_IMAGE CAPTURE);
+	ASSERT_RUN(2, FLEXCMD "ch " TEST_IMAGE CAPTURE);
 	read_output();
 	ASSERT("the count is reported", strstr(output, "The free chain has 336 sectors, not 352 as the SIR says.\n") != NULL);
 	ASSERT("both are counted", strstr(output, TEST_IMAGE ": 2 problems found.\n") != NULL);
 
 	ASSERT_RUN(EOS_PNNF, FLEXCMD "check flexcmd_missing.dsk" QUIET);
+
+	/* An error on one disk doesn't stop the next being checked, and the
+	   exit status is the error's. */
+	ASSERT_RUN(EOS_PNNF, FLEXCMD "check flexcmd_missing.dsk " TEST_IMAGE CAPTURE);
+	read_output();
+	ASSERT("the next disk is checked", strstr(output, TEST_IMAGE ": 2 problems found.\n") != NULL);
+
+	/* An erased image, all $FF, has a SIR of a disk far bigger than the
+	   image, and is refused rather than checked. */
+	memset(data, 0xFF, 250 * 256);
+	fp = fopen(NATIVE_FILE, "wb");
+	fwrite(data, 1, 250 * 256, fp);
+	fclose(fp);
+	ASSERT_RUN(EOS_WT, FLEXCMD "check " NATIVE_FILE CAPTURE);
+	read_output();
+	ASSERT("nothing is reported as lost", strstr(output, "in no chain") == NULL);
 	clean_up();
 }
 

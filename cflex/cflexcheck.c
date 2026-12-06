@@ -13,8 +13,9 @@ static char const *const helpMessage[] = {
 	"Usage:  Checks the directory, files and free chain of an image.\n",
 	"        Each sector must be in one chain, files must have the sectors\n",
 	"        and record numbers their entries say, and the free chain must\n",
-	"        agree with the SIR.  Nothing is changed.  The exit status is 1\n",
-	"        if a problem is found.\n",
+	"        agree with the SIR.  Nothing is changed.  An error on one disk\n",
+	"        doesn't stop the others being checked.  The exit status is the\n",
+	"        first error's, or else 2 if a problem was found.\n",
 	"Options:\n",
 	NULL
 };
@@ -115,7 +116,7 @@ static error_code do_check(char *disk, u_int *problems)
 
 int cflexcheck(int argc, char *argv[])
 {
-	error_code ec = 0;
+	error_code ec = 0, first_error = 0;
 	char *p = NULL;
 	int found = 0;
 	int i;
@@ -158,7 +159,10 @@ int cflexcheck(int argc, char *argv[])
 		if (ec != 0)
 		{
 			fprintf(stderr, "%s: error %d checking '%s'\n", argv[0], ec, p);
-			return (ec);
+			if (first_error == 0)
+			{
+				first_error = ec;
+			}
 		}
 		if (problems != 0)
 		{
@@ -171,5 +175,9 @@ int cflexcheck(int argc, char *argv[])
 		show_help(helpMessage);
 	}
 
-	return (found ? CFLEX_USAGE_ERROR : 0);
+	if (first_error != 0)
+	{
+		return (first_error);
+	}
+	return (found ? CFLEX_CHECK_PROBLEMS : 0);
 }

@@ -63,6 +63,8 @@ error_code _fx_extend(flex_path_id path, u_int data_sectors);
 error_code _fx_write_random_map(flex_path_id path);
 
 /* libflexopen.c */
+/* Whether the image is big enough for the tracks and sectors the SIR says. */
+int _fx_image_holds_geometry(flex_path_id path);
 error_code _fx_open_image(flex_path_id *path, const char *pathlist, int mode);
 error_code _fx_close_image(flex_path_id path, error_code ec);
 

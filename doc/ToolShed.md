@@ -2316,7 +2316,7 @@ The directory's chain is followed, then each file's, as far as its directory ent
 * a free chain that ends before the SIR's last free sector, or has a different number of sectors than the SIR says
 * sectors past track 0 that are in no chain, a run at a time
 
-The exit status is 1 if a problem was found.
+An error on one disk, such as an image that isn't a FLEX disk or is smaller than the disk its SIR describes, is reported and the other disks are still checked. The exit status is that of the first error, or else 2 if a problem was found.
 
     S.BIN: track 1 sector 19 is record 7, not 2.
     S.BIN has 7 sectors, not 12.

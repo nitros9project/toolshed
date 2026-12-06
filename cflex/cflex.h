@@ -9,6 +9,9 @@
 /* The exit status when a command's message has already said what is wrong. */
 #define CFLEX_USAGE_ERROR 1
 
+/* The exit status of check when it found a problem on a disk. */
+#define CFLEX_CHECK_PROBLEMS 2
+
 int cflexattr(int, char **);
 int cflexcheck(int, char **);
 int cflexcopy(int, char **);

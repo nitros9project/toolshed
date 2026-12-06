@@ -416,6 +416,13 @@ error_code _flex_check(const char *pathlist, flex_check_report report_problem, v
 		_flex_close(state.path);
 		return EOS_BPNAM;
 	}
+	/* A SIR that describes a bigger disk than the image, as an erased one
+	   of all $FF does, isn't a FLEX disk to check. */
+	if (!_fx_image_holds_geometry(state.path))
+	{
+		_flex_close(state.path);
+		return EOS_WT;
+	}
 
 	state.owner = calloc(FX_TRACKS * FX_SECTORS, sizeof(*state.owner));
 	if (state.owner == NULL)

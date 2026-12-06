@@ -2050,6 +2050,12 @@ static void test_check_sound_disk(void)
 
 		ASSERT_EC(EOS_BPNAM, _flex_check(TEST_FILE("A.BIN"), NULL, NULL, &counted));
 		ASSERT_EC(EOS_PNNF, _flex_check("flex_missing.dsk,", NULL, NULL, &counted));
+
+		/* An erased image's SIR describes 255 tracks of 255 sectors. */
+		memset(data, 0xFF, 35 * 10 * FLEX_SECTOR_SIZE);
+		write_file(TEST_IMAGE, data, 35 * 10 * FLEX_SECTOR_SIZE);
+		ASSERT_EC(EOS_WT, _flex_check(TEST_FILE(""), NULL, NULL, &counted));
+		ASSERT_EQUALS(0, counted);
 	}
 	remove(TEST_IMAGE);
 }
