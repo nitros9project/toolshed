@@ -2269,7 +2269,7 @@ On a double sided disk, sector numbers carry on across the second side: a double
 
 Filenames are a letter, then up to 7 letters, digits, "-" or "_", then optionally "." and up to 3 more. Names match whatever their case, and new names are made upper case. Extra characters in the first part are ignored. Extra characters in the extension are an error. A drive number in front, as in `0.FLEX.SYS`, is ignored.
 
-A file already on a disk can also be named as its directory entry has it, even if FLEX wouldn't accept that name, as disks from other systems or damaged ones may have: up to 8 characters of any kind, then optionally "." and up to 3 more, as in `disk.dsk,A*B.TXT`. Such a file can be read, copied, renamed and deleted, but no new file is given such a name. Copied to the host, by `copy` into a folder or by `dsave`, a name gets "_" in place of each character the host can't hold: "/", control characters and those past ASCII everywhere, and `\ : * ? " < > |` on Windows.
+A file already on a disk can also be named as its directory entry has it, even if FLEX wouldn't accept that name, as disks from other systems or damaged ones may have: up to 8 characters of any kind, then optionally "." and up to 3 more, as in `disk.dsk,A*B.TXT`. Such a file can be read, copied, renamed and deleted, but no new file is given such a name. Copied to the host, by `copy` into a folder or by `dsave`, a name gets "_" in place of each character the host can't hold: "/", control characters and those past ASCII everywhere, and `\ : * ? " < > |` on Windows. If that makes it the name of another file on the disk, or of one already changed, `dsave` adds "~1", "~2" and so on before the extension, so `A/B.TXT` is saved as `A_B~1.TXT` when the disk also has `A_B.TXT`. Names the host can hold as they are keep them, and saving the same disk again gives each file the same name.
 
 A random file starts with sectors that map the rest, as many as its directory entry says, which FLEX makes 2. Its data is what follows them, and it can be changed but not made larger.
 
@@ -2398,7 +2398,7 @@ The free space is that the SIR records. A directory that can't be read, or whose
 
 #### Description
 
-This works as dgndos dsave does, running `cflex copy` for each file. FLEX has no directories, so a source directory that holds one is refused when dsave reaches it. A file whose name the host can't hold is saved with "_" in place of the characters it can't, as described in [cflex](#cflex).
+This works as dgndos dsave does, running `cflex copy` for each file. FLEX has no directories, so a source directory that holds one is refused when dsave reaches it. A file whose name the host can't hold is saved with "_" in place of the characters it can't, and a number if that name is taken, as described in [cflex](#cflex).
 
 #### Examples
 
