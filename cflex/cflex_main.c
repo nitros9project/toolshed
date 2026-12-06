@@ -31,6 +31,7 @@ struct cmdtbl
 
 static struct cmdtbl table[] = {
 	{cflexattr, "attr", "at", "Display or modify file attributes."},
+	{cflexcheck, "check", "ch", "Check the directory, files and free chain."},
 	{cflexcopy, "copy", "cp", "Copy files between images and native files."},
 	{cflexdir, "dir", "dr", "List the contents of a directory."},
 	{cflexdsave, "dsave", "ds", "Copy the contents of a directory or device."},
@@ -89,9 +90,11 @@ int main(int argc, char *argv[])
 		ec = do_command(argc - i, &argv[i]);
 	}
 
-	/* info reports its own errors; -s uses nonzero statuses for filesystems. */
+	/* info reports its own errors; -s uses nonzero statuses for filesystems.
+	   check has already said what problems it found. */
 	if (ec != 0 && ec != CFLEX_USAGE_ERROR &&
-	    strcmp(command, "info") != 0 && strcmp(command, "in") != 0)
+	    strcmp(command, "info") != 0 && strcmp(command, "in") != 0 &&
+	    !(ec == CFLEX_CHECK_PROBLEMS && (strcmp(command, "check") == 0 || strcmp(command, "ch") == 0)))
 	{
 		fprintf(stderr, "Error: %d - %s\n", ec, TSReportError(ec));
 	}

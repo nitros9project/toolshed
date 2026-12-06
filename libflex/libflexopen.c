@@ -78,33 +78,35 @@ error_code _fx_close_image(flex_path_id path, error_code ec)
 	return ec != 0 ? ec : close_ec;
 }
 
-/* Whether a SIR and the image around it look like a FLEX disk. */
-static int believable(flex_path_id path)
+int _fx_image_holds_geometry(flex_path_id path)
 {
 	diskimage_geometry geometry;
-	u_char directory[FLEX_SECTOR_SIZE];
-	flex_sir sir;
-	u_int capacity;
 
 	if (_diskimage_query_geometry(path->disk, &geometry) != 0)
 	{
 		return 0;
 	}
-	_fx_decode_sir(path->sir, &sir);
-
 	if (path->linear)
 	{
-		capacity = path->track0_slots + (path->max_track - 1) * path->max_sector;
-		if (geometry.total_sectors < capacity)
-		{
-			return 0;
-		}
+		/* A raw image may be a track short. */
+		u_int capacity = path->track0_slots + (path->max_track - 1) * path->max_sector;
+
+		return geometry.total_sectors >= capacity;
 	}
-	else if (geometry.cylinders <= path->max_track ||
-		 geometry.sectors_per_track * geometry.sides < path->max_sector)
+	return geometry.cylinders > path->max_track && geometry.sectors_per_track * geometry.sides >= path->max_sector;
+}
+
+/* Whether a SIR and the image around it look like a FLEX disk. */
+static int believable(flex_path_id path)
+{
+	u_char directory[FLEX_SECTOR_SIZE];
+	flex_sir sir;
+
+	if (!_fx_image_holds_geometry(path))
 	{
 		return 0;
 	}
+	_fx_decode_sir(path->sir, &sir);
 
 	if (sir.month > 12 || sir.day > 31)
 	{

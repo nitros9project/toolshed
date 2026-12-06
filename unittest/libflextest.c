@@ -1,5 +1,6 @@
 /* Tests for the FLEX library. */
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -2062,6 +2063,298 @@ static void test_putldr_refuses(void)
 	remove(TEST_DMK);
 }
 
+/* The problems _flex_check reported. */
+#define MAX_PROBLEMS 32
+static flex_check_problem problems[MAX_PROBLEMS];
+static u_int problem_count;
+static u_char pristine[128 * 1024];
+static long pristine_size;
+
+static void collect_problem(const flex_check_problem *problem, void *context)
+{
+	(void)context;
+	if (problem_count < MAX_PROBLEMS)
+	{
+		problems[problem_count] = *problem;
+	}
+	problem_count++;
+}
+
+/* Check the test image.  problem_count is how many problems were found. */
+static void check_image(void)
+{
+	u_int counted = 0;
+
+	problem_count = 0;
+	ASSERT_EC(0, _flex_check(TEST_FILE(""), collect_problem, NULL, &counted));
+	ASSERT_EQUALS(problem_count, counted);
+}
+
+/* The first problem of a kind that was reported, or NULL. */
+static const flex_check_problem *problem_of(flex_check_kind kind)
+{
+	u_int i;
+
+	for (i = 0; i < problem_count && i < MAX_PROBLEMS; i++)
+	{
+		if (problems[i].kind == kind)
+		{
+			return &problems[i];
+		}
+	}
+	return NULL;
+}
+
+/* Change bytes of a sector of the test image. */
+static void patch_sector(u_int track, u_int number, u_int offset, const u_char *bytes, u_int length)
+{
+	u_char buffer[FLEX_SECTOR_SIZE];
+	flex_path_id path;
+
+	ASSERT_EC(0, _flex_open(&path, TEST_FILE(""), RW));
+	ASSERT_EC(0, _flex_gs_sector(path, track, number, buffer));
+	memcpy(&buffer[offset], bytes, length);
+	ASSERT_EC(0, _flex_ss_sector(path, track, number, buffer));
+	_flex_close(path);
+}
+
+static void restore_pristine(void)
+{
+	write_file(TEST_IMAGE, pristine, pristine_size);
+}
+
+/* A.BIN is in track 1 sectors 1 to 3, B.BIN in 4 and 5, and RAND.DAT in 6
+   to 10: two map sectors, then three of data.  The free chain is the rest,
+   from track 2.  The image is kept in pristine. */
+static void make_check_disk(void)
+{
+	flex_path_id path;
+	u_int size;
+
+	fresh_disk(TEST_IMAGE, DISKIMAGE_RAW, 35, 1, 0);
+	fill_pattern(600, 1);
+	ASSERT_EC(0, write_whole(TEST_FILE("A.BIN"), data, 600));
+	fill_pattern(300, 2);
+	ASSERT_EC(0, write_whole(TEST_FILE("B.BIN"), data, 300));
+	fill_pattern(3 * 252, 3);
+	ASSERT_EC(0, _flex_create(&path, TEST_FILE("RAND.DAT"), FAM_WRITE));
+	ASSERT_EC(0, _flex_ss_random(path));
+	size = 3 * 252;
+	ASSERT_EC(0, _flex_write(path, data, &size));
+	ASSERT_EC(0, _flex_close(path));
+
+	pristine_size = read_file(TEST_IMAGE, pristine, sizeof(pristine));
+	ASSERT("the image fits", pristine_size > 0 && pristine_size < (long)sizeof(pristine));
+}
+
+static void test_check_sound_disk(void)
+{
+	make_check_disk();
+	check_image();
+	ASSERT_EQUALS(0, problem_count);
+
+	/* Deleting gives the free chain a new end, which is still sound. */
+	ASSERT_EC(0, _flex_kill(TEST_FILE("B.BIN")));
+	check_image();
+	ASSERT_EQUALS(0, problem_count);
+
+	/* The check reads only: a file's pathlist is refused. */
+	problem_count = 0;
+	{
+		u_int counted = 0;
+
+		ASSERT_EC(EOS_BPNAM, _flex_check(TEST_FILE("A.BIN"), NULL, NULL, &counted));
+		ASSERT_EC(EOS_PNNF, _flex_check("flex_missing.dsk,", NULL, NULL, &counted));
+
+		/* An erased image's SIR describes 255 tracks of 255 sectors. */
+		memset(data, 0xFF, 35 * 10 * FLEX_SECTOR_SIZE);
+		write_file(TEST_IMAGE, data, 35 * 10 * FLEX_SECTOR_SIZE);
+		ASSERT_EC(EOS_WT, _flex_check(TEST_FILE(""), NULL, NULL, &counted));
+		ASSERT_EQUALS(0, counted);
+	}
+	remove(TEST_IMAGE);
+}
+
+static void test_check_file_problems(void)
+{
+	const flex_check_problem *problem;
+	static const u_char record_7[2] = { 0, 7 };
+	static const u_char to_b[2] = { 1, 4 };
+	static const u_char off_disk[2] = { 50, 1 };
+	static const u_char four_sectors[2] = { 0, 4 };
+	static const u_char short_run[1] = { 2 };
+
+	make_check_disk();
+
+	/* A data sector with the wrong record number */
+	patch_sector(1, 2, 2, record_7, 2);
+	check_image();
+	ASSERT_EQUALS(1, problem_count);
+	problem = problem_of(FLEX_CHECK_RECORD);
+	ASSERT("the record number is reported", problem != NULL);
+	ASSERT_STRING_EQUALS("A.BIN", problem->name);
+	ASSERT_EQUALS(1, problem->track);
+	ASSERT_EQUALS(2, problem->sector);
+	ASSERT_EQUALS(2, problem->expected);
+	ASSERT_EQUALS(7, problem->found);
+
+	/* A.BIN's second sector leads into B.BIN, which then shares it.  A.BIN's
+	   own third sector is left in no chain. */
+	restore_pristine();
+	patch_sector(1, 2, 0, to_b, 2);
+	check_image();
+	ASSERT("several problems follow", problem_count >= 4);
+	problem = problem_of(FLEX_CHECK_SHARED);
+	ASSERT("the shared sector is reported", problem != NULL);
+	ASSERT_EQUALS(FLEX_USE_FILE, problem->use);
+	ASSERT_STRING_EQUALS("B.BIN", problem->name);
+	ASSERT_EQUALS(FLEX_USE_FILE, problem->other_use);
+	ASSERT_STRING_EQUALS("A.BIN", problem->other_name);
+	ASSERT_EQUALS(1, problem->track);
+	ASSERT_EQUALS(4, problem->sector);
+	problem = problem_of(FLEX_CHECK_END);
+	ASSERT("A.BIN's last sector is not its entry's", problem != NULL);
+	ASSERT_STRING_EQUALS("A.BIN", problem->name);
+	problem = problem_of(FLEX_CHECK_LONG);
+	ASSERT("A.BIN's last sector links on", problem != NULL);
+	ASSERT_EQUALS(1, problem->track);
+	ASSERT_EQUALS(5, problem->sector);
+	problem = problem_of(FLEX_CHECK_LOST);
+	ASSERT("A.BIN's own last sector is lost", problem != NULL);
+	ASSERT_EQUALS(1, problem->track);
+	ASSERT_EQUALS(3, problem->sector);
+	ASSERT_EQUALS(1, problem->found);
+
+	/* A link off the disk */
+	restore_pristine();
+	patch_sector(1, 1, 0, off_disk, 2);
+	check_image();
+	problem = problem_of(FLEX_CHECK_OFF_DISK);
+	ASSERT("the link off the disk is reported", problem != NULL);
+	ASSERT_STRING_EQUALS("A.BIN", problem->name);
+	ASSERT_EQUALS(50, problem->track);
+
+	/* An entry that counts more sectors than the chain has */
+	restore_pristine();
+	patch_sector(0, FLEX_DIR_SECTOR, FLEX_DIR_HEADER + offsetof(flex_dir_entry, sectors), four_sectors, 2);
+	check_image();
+	ASSERT_EQUALS(1, problem_count);
+	problem = problem_of(FLEX_CHECK_SHORT);
+	ASSERT("the short chain is reported", problem != NULL);
+	ASSERT_STRING_EQUALS("A.BIN", problem->name);
+	ASSERT_EQUALS(4, problem->expected);
+	ASSERT_EQUALS(3, problem->found);
+
+	/* A random file's map that holds too few sectors */
+	restore_pristine();
+	patch_sector(1, 6, FLEX_DATA_OFFSET + 2, short_run, 1);
+	check_image();
+	ASSERT_EQUALS(1, problem_count);
+	problem = problem_of(FLEX_CHECK_MAP);
+	ASSERT("the map is reported", problem != NULL);
+	ASSERT_STRING_EQUALS("RAND.DAT", problem->name);
+	ASSERT_EQUALS(3, problem->expected);
+	ASSERT_EQUALS(2, problem->found);
+
+	remove(TEST_IMAGE);
+}
+
+static void test_check_free_chain_problems(void)
+{
+	const flex_check_problem *problem;
+	u_char sir[FLEX_SECTOR_SIZE];
+	u_char bytes[4];
+	u_int free_count;
+
+	make_check_disk();
+
+	memcpy(sir, &pristine[(FLEX_SIR_SECTOR - 1) * FLEX_SECTOR_SIZE], sizeof(sir));
+	free_count = _fx_get2(&sir[FX_SIR_FREE_COUNT]);
+	ASSERT_EQUALS(330, free_count);
+
+	/* The SIR counts one more than the chain has */
+	_fx_put2(bytes, free_count + 1);
+	patch_sector(0, FLEX_SIR_SECTOR, FX_SIR_FREE_COUNT, bytes, 2);
+	check_image();
+	ASSERT_EQUALS(1, problem_count);
+	problem = problem_of(FLEX_CHECK_FREE_COUNT);
+	ASSERT("the count is reported", problem != NULL);
+	ASSERT_EQUALS(331, problem->expected);
+	ASSERT_EQUALS(330, problem->found);
+
+	/* The chain starts one sector on: that sector is lost. */
+	restore_pristine();
+	bytes[0] = 2;
+	bytes[1] = 2;
+	patch_sector(0, FLEX_SIR_SECTOR, FX_SIR_FREE, bytes, 2);
+	_fx_put2(bytes, free_count - 1);
+	patch_sector(0, FLEX_SIR_SECTOR, FX_SIR_FREE_COUNT, bytes, 2);
+	check_image();
+	ASSERT_EQUALS(1, problem_count);
+	problem = problem_of(FLEX_CHECK_LOST);
+	ASSERT("the sector is lost", problem != NULL);
+	ASSERT_EQUALS(2, problem->track);
+	ASSERT_EQUALS(1, problem->sector);
+	ASSERT_EQUALS(1, problem->found);
+
+	/* The chain loops back to its start, and the rest is lost. */
+	restore_pristine();
+	bytes[0] = 2;
+	bytes[1] = 1;
+	patch_sector(2, 5, 0, bytes, 2);
+	check_image();
+	problem = problem_of(FLEX_CHECK_LOOP);
+	ASSERT("the loop is reported", problem != NULL);
+	ASSERT_EQUALS(FLEX_USE_FREE, problem->use);
+	ASSERT_EQUALS(2, problem->track);
+	ASSERT_EQUALS(1, problem->sector);
+	problem = problem_of(FLEX_CHECK_LOST);
+	ASSERT("the rest is lost", problem != NULL);
+	ASSERT_EQUALS(2, problem->track);
+	ASSERT_EQUALS(6, problem->sector);
+	ASSERT_EQUALS(325, problem->found);
+
+	/* The chain ends before the SIR's last free sector. */
+	restore_pristine();
+	bytes[0] = 0;
+	bytes[1] = 0;
+	patch_sector(2, 5, 0, bytes, 2);
+	check_image();
+	problem = problem_of(FLEX_CHECK_SHORT);
+	ASSERT("the early end is reported", problem != NULL);
+	ASSERT_EQUALS(FLEX_USE_FREE, problem->use);
+	ASSERT_EQUALS(2, problem->track);
+	ASSERT_EQUALS(5, problem->sector);
+	ASSERT_EQUALS(5, problem->found);
+
+	/* The free chain runs into a file. */
+	restore_pristine();
+	bytes[0] = 1;
+	bytes[1] = 4;
+	patch_sector(2, 5, 0, bytes, 2);
+	check_image();
+	problem = problem_of(FLEX_CHECK_SHARED);
+	ASSERT("the file's sector is reported", problem != NULL);
+	ASSERT_EQUALS(FLEX_USE_FREE, problem->use);
+	ASSERT_EQUALS(FLEX_USE_FILE, problem->other_use);
+	ASSERT_STRING_EQUALS("B.BIN", problem->other_name);
+
+	/* The directory loops. */
+	restore_pristine();
+	bytes[0] = 0;
+	bytes[1] = FLEX_DIR_SECTOR;
+	patch_sector(0, FLEX_DIR_SECTOR + 1, 0, bytes, 2);
+	bytes[1] = FLEX_DIR_SECTOR + 1;
+	patch_sector(0, FLEX_DIR_SECTOR, 0, bytes, 2);
+	check_image();
+	ASSERT_EQUALS(1, problem_count);
+	problem = problem_of(FLEX_CHECK_LOOP);
+	ASSERT("the directory's loop is reported", problem != NULL);
+	ASSERT_EQUALS(FLEX_USE_DIRECTORY, problem->use);
+
+	remove(TEST_IMAGE);
+}
+
 int main(void)
 {
 	RUN(test_parse_names);
@@ -2103,5 +2396,8 @@ int main(void)
 	RUN(test_link);
 	RUN(test_putldr_after_use);
 	RUN(test_putldr_refuses);
+	RUN(test_check_sound_disk);
+	RUN(test_check_file_problems);
+	RUN(test_check_free_chain_problems);
 	return TEST_REPORT();
 }
