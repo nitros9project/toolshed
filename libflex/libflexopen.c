@@ -193,7 +193,7 @@ error_code _flex_raw_layout(const char *pathname, int *found, u_int *track0_sect
 static error_code load_file(flex_path_id path)
 {
 	u_char name[11];
-	error_code ec = _fx_parse_name(path->filename, name);
+	error_code ec = _fx_parse_lookup_name(path->filename, name);
 
 	if (ec == 0)
 	{

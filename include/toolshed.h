@@ -45,6 +45,11 @@ error_code TSCopyFile(char *srcfile, char *dstfile, int eolTranslate, int rewrit
    copied the data: its attributes and dates, with the dates replaced by
    SOURCE_DATE_EPOCH if that is set. */
 void TSSetCopiedMetadata(char *dstfile, coco_file_stat *fdesc);
+
+/* Make a filename from a disk image one the host can hold, by changing to
+   "_" each character it can't: "/", control characters and those past
+   ASCII everywhere, and on Windows also \ : * ? " < > |. */
+void TSHostSafeName(char *name);
 void NativeToCoCo(char *buffer, u_int size, char **newBuffer, u_int *newSize);
 void CoCoToNative(char *buffer, u_int size, char **newBuffer, u_int *newSize);
 EOL_Type DetermineEOLType(char *buffer, int size);

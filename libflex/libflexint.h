@@ -40,6 +40,7 @@ void _fx_today(u_char *date);
 
 /* libflexdir.c */
 error_code _fx_parse_name(const char *name, u_char *filename_and_extension);
+error_code _fx_parse_lookup_name(const char *name, u_char *filename_and_extension);
 error_code _fx_find_file(flex_path_id path, const u_char *name, u_int *track, u_int *sector, u_int *slot,
 			 flex_dir_entry *entry);
 error_code _fx_find_free_entry(flex_path_id path, u_int *track, u_int *sector, u_int *slot);
