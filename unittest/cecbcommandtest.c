@@ -475,6 +475,294 @@ void test_cecb_command_leader_level()
 			   "Peak level: -1.3 dBFS");
 }
 
+/* Write a host file for a test to copy or patch. */
+static int write_test_file(const char *name, const void *data, size_t size)
+{
+	FILE *fp = fopen(name, "wb");
+	size_t count;
+
+	if (fp == NULL)
+	{
+		return 0;
+	}
+	count = fwrite(data, 1, size, fp);
+	if (fclose(fp) != 0)
+	{
+		return 0;
+	}
+
+	return count == size;
+}
+
+/* Read up to capacity bytes of a host file; the result is how many. */
+static size_t read_test_file(const char *name, unsigned char *data, size_t capacity)
+{
+	FILE *fp = fopen(name, "rb");
+	size_t count;
+
+	if (fp == NULL)
+	{
+		return 0;
+	}
+	count = fread(data, 1, capacity, fp);
+	fclose(fp);
+
+	return count;
+}
+
+/* Where in a CAS image the 15 byte namefile block of name starts, or -1. */
+static long find_cas_header(const unsigned char *image, size_t size, const char *name)
+{
+	size_t i;
+
+	for (i = 0; i + 18 <= size; i++)
+	{
+		if (image[i] == 0x3c && image[i + 1] == 0x00 && image[i + 2] == 0x0f
+		    && memcmp(image + i + 3, name, 8) == 0)
+		{
+			return (long) (i + 3);
+		}
+	}
+
+	return -1;
+}
+
+static int file_exists(const char *name)
+{
+	struct stat info;
+
+	return stat(name, &info) == 0;
+}
+
+/* bulkerase makes empty WAV, CAS and C10 tapes, skips other names,
+   and fails when it can't make a tape or is given options it can't use. */
+void test_cecb_command_bulkerase()
+{
+	static char output[4096];
+	unsigned char header[64];
+	struct stat info;
+	size_t count;
+	int status;
+
+	remove("cecb_be.cas");
+	remove("cecb_be.C10");
+	remove("cecb_be.wav");
+	remove("cecb_be.txt");
+
+	ASSERT("make a CAS tape to erase", write_test_file("cecb_be.cas", "old", 3));
+	status = run_command_timed("../cecb/cecb bulkerase cecb_be.cas cecb_be.C10 cecb_be.txt", 20,
+				   output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("a CAS tape", strstr(output, "Creating CAS file: cecb_be.cas\n") != NULL);
+	ASSERT("a C10 tape", strstr(output, "Creating CAS file: cecb_be.C10\n") != NULL);
+	ASSERT("other names are skipped",
+	       strstr(output, "Skipping cecb_be.txt, not a WAV, CAS or C10 file.\n") != NULL);
+	ASSERT_EQUALS(0, stat("cecb_be.cas", &info));
+	ASSERT_EQUALS(0, (int) info.st_size);
+	ASSERT_EQUALS(0, stat("cecb_be.C10", &info));
+	ASSERT_EQUALS(0, (int) info.st_size);
+	ASSERT("no file for a skipped name", !file_exists("cecb_be.txt"));
+
+	/* 0.1 seconds at 11025 Hz is 1102 samples. */
+	status = run_command_timed("../cecb/cecb bulkerase -s11025 -b8 -l0.1 cecb_be.wav", 20,
+				   output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the WAV tape", strstr(output, "Creating WAV file: cecb_be.wav\n") != NULL);
+	ASSERT("the sample rate", strstr(output, "      Sample Rate: 11025\n") != NULL);
+	ASSERT("the sample size", strstr(output, "  Bits Per Sample: 8\n") != NULL);
+	ASSERT("the silence", strstr(output, "   Silence Length: 0.100000\n") != NULL);
+	ASSERT_EQUALS(0, stat("cecb_be.wav", &info));
+	ASSERT_EQUALS(44 + 1102, (int) info.st_size);
+	count = read_test_file("cecb_be.wav", header, sizeof(header));
+	ASSERT_EQUALS(sizeof(header), count);
+	ASSERT_MEM_EQUALS("RIFF", header, 4);
+	ASSERT_MEM_EQUALS("WAVE", header + 8, 4);
+	ASSERT_EQUALS(11025, header[24] | header[25] << 8 | header[26] << 16 | header[27] << 24);
+	ASSERT_EQUALS(8, header[34] | header[35] << 8);
+	ASSERT_EQUALS(128, header[44]);
+
+	/* A tape that can't be made is an error. */
+	status = run_command_timed("../cecb/cecb bulkerase cecb_be_no_such_directory/tape.wav", 20,
+				   output, sizeof(output));
+	ASSERT("a tape that can't be made fails", status > 0);
+	ASSERT("and says so",
+	       strstr(output, "cannot open virtual cassette: cecb_be_no_such_directory/tape.wav") != NULL);
+
+	/* Options it can't use are refused before anything is made. */
+	remove("cecb_be.wav");
+	status = run_command_timed("../cecb/cecb bulkerase -b12 cecb_be.wav", 20, output, sizeof(output));
+	ASSERT("-b12 fails", status > 0);
+	ASSERT("-b12 is refused", strstr(output, "-b must be 8, 16, 24 or 32") != NULL);
+	status = run_command_timed("../cecb/cecb bulkerase -s0 cecb_be.wav", 20, output, sizeof(output));
+	ASSERT("-s0 fails", status > 0);
+	ASSERT("-s0 is refused", strstr(output, "-s must be a sample rate above 0") != NULL);
+	status = run_command_timed("../cecb/cecb bulkerase -l-1 cecb_be.wav", 20, output, sizeof(output));
+	ASSERT("-l-1 fails", status > 0);
+	ASSERT("-l-1 is refused", strstr(output, "-l must not be negative") != NULL);
+	ASSERT("no tape for refused options", !file_exists("cecb_be.wav"));
+
+	remove("cecb_be.cas");
+	remove("cecb_be.C10");
+}
+
+/* fstat shows each field of a file's namefile block, including values
+   Color BASIC doesn't write, and fails if any file it is given fails. */
+void test_cecb_command_fstat()
+{
+	static char output[4096];
+	static unsigned char image[8192];
+	/* One segment of two bytes at $0E00, run at $0E10. */
+	const unsigned char program[] = {0x00, 0x00, 0x02, 0x0e, 0x00, 0x41, 0x42,
+					 0xff, 0x00, 0x00, 0x0e, 0x10};
+	unsigned char sum;
+	size_t size;
+	long header;
+	int status, i;
+
+	remove("cecb_fstat.cas");
+	ASSERT("make the program", write_test_file("cecb_fstat_ml", program, sizeof(program)));
+	ASSERT("make the text", write_test_file("cecb_fstat_text", "X\r", 2));
+	ASSERT_EQUALS(0, _cecb_bulkerase("cecb_fstat.cas", 0, 0, 0));
+	status = system("../cecb/cecb copy -2bn cecb_fstat_ml cecb_fstat.cas,ML > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+	status = system("../cecb/cecb copy -3ag cecb_fstat_text cecb_fstat.cas,TXT > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+
+	status = run_command_timed("../cecb/cecb fstat cecb_fstat.cas,ML cecb_fstat.cas,TXT cecb_fstat_text",
+				   20, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the program",
+	       strstr(output, "File Information for cecb_fstat.cas,ML\n"
+			      "  File type            : M/L Program ($02)\n"
+			      "  Data type            : Binary ($00)\n"
+			      "  Gap type             : No ($00)\n"
+			      "  ML Load Address      : 3584 ($0e00)\n"
+			      "  ML Execution Address : 3600 ($0e10)\n") != NULL);
+	ASSERT("the text",
+	       strstr(output, "File Information for cecb_fstat.cas,TXT\n"
+			      "  File type            : Text Editor Source ($03)\n"
+			      "  Data type            : ASCII ($ff)\n"
+			      "  Gap type             : Yes ($ff)\n") != NULL);
+	ASSERT("a host file", strstr(output, "Not cassette type file.\n") != NULL);
+
+	/* A file type, data type and gap flag Color BASIC doesn't write. Only
+	   the first file on a CAS tape is sure to start on a byte boundary. */
+	remove("cecb_fstat_odd.cas");
+	ASSERT_EQUALS(0, _cecb_bulkerase("cecb_fstat_odd.cas", 0, 0, 0));
+	status = system("../cecb/cecb copy -1bg cecb_fstat_text cecb_fstat_odd.cas,ODD > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+	size = read_test_file("cecb_fstat_odd.cas", image, sizeof(image));
+	ASSERT("the tape fits", size > 0 && size < sizeof(image));
+	header = find_cas_header(image, size, "ODD     ");
+	ASSERT("the ODD namefile block", header >= 0);
+	image[header + 8] = 0x07;
+	image[header + 9] = 0x01;
+	image[header + 10] = 0x80;
+	sum = 0x00 + 0x0f;
+	for (i = 0; i < 15; i++)
+	{
+		sum += image[header + i];
+	}
+	image[header + 15] = sum;
+	ASSERT("write the tape back", write_test_file("cecb_fstat_odd.cas", image, size));
+
+	status = run_command_timed("../cecb/cecb fstat cecb_fstat_odd.cas,ODD", 20, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("unknown values are shown in hex",
+	       strstr(output, "  File type            : $7\n"
+			      "  Data type            : $1\n"
+			      "  Gap type             : $80\n") != NULL);
+
+	/* A file that isn't there fails, wherever it is on the command line. */
+	status = run_command_timed("../cecb/cecb fstat cecb_fstat.cas,NOPE cecb_fstat.cas,ML", 20,
+				   output, sizeof(output));
+	ASSERT("a missing first file fails", status > 0);
+	ASSERT("the missing file is named", strstr(output, "cecb_fstat.cas,NOPE: error") != NULL);
+	ASSERT("the rest are still shown", strstr(output, "M/L Program ($02)") != NULL);
+	status = run_command_timed("../cecb/cecb fstat cecb_fstat.cas,ML cecb_fstat.cas,NOPE", 20,
+				   output, sizeof(output));
+	ASSERT("a missing last file fails", status > 0);
+
+	remove("cecb_fstat.cas");
+	remove("cecb_fstat_odd.cas");
+	remove("cecb_fstat_ml");
+	remove("cecb_fstat_text");
+}
+
+/* dumpblock lists every block of CAS and WAV tapes, and carries on past
+   a checksum that doesn't match. */
+void test_cecb_command_dumpblock()
+{
+	static char output[8192];
+	static unsigned char image[8192];
+	size_t size, i;
+	int status, damaged = 0;
+
+	remove("cecb_db.cas");
+	remove("cecb_db.wav");
+	ASSERT("make the text", write_test_file("cecb_db_text", "X\r", 2));
+	ASSERT_EQUALS(0, _cecb_bulkerase("cecb_db.cas", 0, 0, 0));
+	status = system("../cecb/cecb copy -3ag cecb_db_text cecb_db.cas,TXT > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+
+	status = run_command_timed("../cecb/cecb dumpblock -t cecb_db.cas", 20, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the tape", strstr(output, "Scanning blocks in: cecb_db.cas\nFormat: CAS/C10\n") != NULL);
+	ASSERT("the namefile block",
+	       strstr(output, "Block: Type=0x00, Len=15, CKSUM=0xb0, End Byte=160, End Bit=0\n") != NULL);
+	ASSERT("its contents",
+	       strstr(output, "00000000  5458 5420 2020 2020 03ff ff00 0000 00   TXT     .......") != NULL);
+	ASSERT("the data block",
+	       strstr(output, "Block: Type=0x01, Len=2, CKSUM=0x68, End Byte=449, End Bit=0\n") != NULL);
+	ASSERT("its contents", strstr(output, "00000000  580d ") != NULL);
+	ASSERT("the end of file block",
+	       strstr(output, "Block: Type=0xff, Len=0, CKSUM=0xff, End Byte=595, End Bit=0\n") != NULL);
+
+	/* Change the data, not the checksum. */
+	size = read_test_file("cecb_db.cas", image, sizeof(image));
+	ASSERT("the tape fits", size > 0 && size < sizeof(image));
+	for (i = 0; i + 5 <= size; i++)
+	{
+		if (image[i] == 0x3c && image[i + 1] == 0x01 && image[i + 2] == 0x02
+		    && image[i + 3] == 'X' && image[i + 4] == '\r')
+		{
+			image[i + 3] = 'Y';
+			damaged = 1;
+			break;
+		}
+	}
+	ASSERT("the data block is found", damaged);
+	ASSERT("write the tape back", write_test_file("cecb_db.cas", image, size));
+
+	status = run_command_timed("../cecb/cecb dumpblock -t cecb_db.cas", 20, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the bad checksum", strstr(output, "Block: Type=0x01, Len=2, CKSUM Error=0x68 ") != NULL);
+	ASSERT("the block as read", strstr(output, "00000000  590d ") != NULL);
+	ASSERT("the blocks after it", strstr(output, "Block: Type=0xff, Len=0") != NULL);
+
+	/* A WAV tape gives the sample each block ends at. */
+	ASSERT_EQUALS(0, _cecb_bulkerase("cecb_db.wav", 22050, 16, 0.5));
+	status = system("../cecb/cecb copy -3ag cecb_db_text cecb_db.wav,TXT > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../cecb/cecb dumpblock -t cecb_db.wav", 20, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the WAV tape", strstr(output, "Format: WAV\n") != NULL);
+	ASSERT("the namefile block", strstr(output, "Block: Type=0x00, Len=15, CKSUM=0xb0, End Sample=") != NULL);
+	ASSERT("the end of file block", strstr(output, "Block: Type=0xff, Len=0, CKSUM=0xff, End Sample=") != NULL);
+
+	/* It takes one tape. */
+	status = run_command_timed("../cecb/cecb dumpblock cecb_db.cas cecb_db.wav", 20, output, sizeof(output));
+	ASSERT_EQUALS(1, status);
+	ASSERT("a second tape is refused", strstr(output, "unexpected argument 'cecb_db.wav'") != NULL);
+	status = run_command_timed("../cecb/cecb dumpblock cecb_db_missing.cas", 20, output, sizeof(output));
+	ASSERT_EQUALS(1, status);
+	ASSERT("a missing tape", strstr(output, "`cecb_db_missing.cas`: open error") != NULL);
+
+	remove("cecb_db.cas");
+	remove("cecb_db.wav");
+	remove("cecb_db_text");
+}
+
 int main()
 {
 	RUN(test_cecb_command_copy_basic_data);
@@ -486,6 +774,9 @@ int main()
 	RUN(test_cecb_command_copy_out_of_tape);
 	RUN(test_cecb_command_score);
 	RUN(test_cecb_command_leader_level);
+	RUN(test_cecb_command_bulkerase);
+	RUN(test_cecb_command_fstat);
+	RUN(test_cecb_command_dumpblock);
 
 	return TEST_REPORT();
 }
