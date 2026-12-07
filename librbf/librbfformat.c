@@ -111,8 +111,8 @@ static error_code open_new_image(struct _os9_path_id *image, char *pathname, dis
 	u_int flags = 0;
 	error_code ec;
 
-	/* Only DMK and SDF images record density. */
-	if (format == DISKIMAGE_DMK || format == DISKIMAGE_SDF)
+	/* Only DMK, HFE and SDF images record density. */
+	if (format == DISKIMAGE_DMK || format == DISKIMAGE_SDF || format == DISKIMAGE_HFE)
 	{
 		if (track0SingleDensity)
 		{

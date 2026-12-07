@@ -2559,6 +2559,8 @@ static void test_format_names(void)
 	ASSERT_EQUALS(DISKIMAGE_VDK, _diskimage_format_of_extension("x.y.VDK"));
 	ASSERT_EQUALS(DISKIMAGE_UNKNOWN, _diskimage_format_of_extension("x.dsk"));
 	ASSERT_EQUALS(DISKIMAGE_UNKNOWN, _diskimage_format_of_extension("x"));
+	ASSERT_EQUALS(DISKIMAGE_HFE, _diskimage_format_named("hfe"));
+	ASSERT_EQUALS(DISKIMAGE_HFE, _diskimage_format_of_extension("disk.HFE"));
 }
 
 static void check_byte_tracks(int sdf, int single_density)
@@ -2692,6 +2694,680 @@ static void test_byte_linear(void)
 	remove(TEST_IMAGE);
 }
 
+/* HFE images */
+
+#define HFE_SIDE_BYTES 12544	/* 6272 bytes of MFM, two cells a bit, in whole blocks */
+#define HFE_TRACK_BYTES 12500	/* the cells of one revolution, as the track table has it */
+#define HFE_TRACK_BLOCKS 49
+
+static u_char hfe_cells[2][HFE_SIDE_BYTES];
+static u_char dmk_image[256 * 1024];
+
+static u_int le16_at(long offset)
+{
+	return image[offset] | (image[offset + 1] << 8);
+}
+
+/* Where a cylinder's blocks are, and how many bytes of cells a side has. */
+static long hfe_track(int cylinder, long *side_bytes)
+{
+	long lut = (long)le16_at(0x12) * 512;
+
+	*side_bytes = le16_at(lut + cylinder * 4 + 2) / 2;
+	return (long)le16_at(lut + cylinder * 4) * 512;
+}
+
+/* Copy one side of a track, padding included, from image into hfe_cells, and
+   return how many bytes of cells the track table gives it. */
+static long hfe_side(int cylinder, int side, u_char *cells)
+{
+	long side_bytes;
+	long start = hfe_track(cylinder, &side_bytes);
+	long n;
+
+	for (n = 0; n < HFE_SIDE_BYTES; n++)
+		cells[n] = image[start + n / 256 * 512 + side * 256 + n % 256];
+	return side_bytes;
+}
+
+static int cell_at(const u_char *cells, long t)
+{
+	return (cells[t >> 3] >> (t & 7)) & 1;
+}
+
+/* The data bits of a byte of cells, with stride image cells to a cell. */
+static u_char cells_byte(const u_char *cells, long t, int stride)
+{
+	u_char byte = 0;
+	int bit;
+
+	for (bit = 0; bit < 8; bit++)
+		byte = (u_char)((byte << 1) | cell_at(cells, t + (bit * 2 + 1) * stride));
+	return byte;
+}
+
+/* Clock cells that MFM would not have put there: the missing clocks of the
+   sync bytes, and nothing else on a sound track. */
+/* The cell where the first double density sector's data starts. */
+static long find_data_cell(const u_char *cells, long bytes)
+{
+	long t;
+
+	for (t = 16; t + 16 < bytes * 8; t++)
+		if (cells_byte(cells, t - 16, 1) == 0xA1 && cells_byte(cells, t, 1) == 0xFB)
+			return t + 16;
+	return -1;
+}
+
+static int mfm_clock_exceptions(const u_char *cells, long bytes, long *positions, int most)
+{
+	long t;
+	int count = 0;
+
+	for (t = 2; t + 1 < bytes * 8; t += 2)
+	{
+		int expected = !cell_at(cells, t - 1) && !cell_at(cells, t + 1);
+
+		if (cell_at(cells, t) != expected)
+		{
+			if (count < most)
+				positions[count] = t;
+			count++;
+		}
+	}
+	return count;
+}
+
+static void create_pair(diskimage_format format, const char *name, u_int sides, u_int tracks, u_int spt,
+			u_int track0, u_int interleave, u_int flags)
+{
+	static const u_int one_based[2] = { 1, 1 };
+
+	remove(name);
+	ASSERT_CALL(0, _diskimage_create_ex(name, format, sides, tracks, 256, spt, track0, interleave, one_based,
+					    0xE5, flags));
+}
+
+/* The cells of every track decode to the bytes of the DMK made with the same
+   layout, and the sectors and their order agree. */
+static void check_hfe_matches_dmk(u_int sides, u_int spt, u_int track0, u_int interleave, u_int flags)
+{
+	FILE *fp;
+	long dmk_size, side_bytes;
+	u_int cylinder, side, i;
+	diskimage_id dmk, hfe;
+	diskimage_geometry dg, hg;
+
+	remove(TEST_IMAGE);
+	remove("diskimage_test.dmk");
+	create_pair(DISKIMAGE_DMK, "diskimage_test.dmk", sides, 3, spt, track0, interleave, flags);
+	create_pair(DISKIMAGE_HFE, TEST_IMAGE, sides, 3, spt, track0, interleave, flags);
+	fp = fopen("diskimage_test.dmk", "rb");
+	dmk_size = (long)fread(dmk_image, 1, sizeof(dmk_image), fp);
+	fclose(fp);
+	ASSERT_EQUALS(16 + 3 * sides * (128 + 6250), dmk_size);
+	read_image();
+
+	ASSERT_MEM_EQUALS("HXCPICFE", image, 8);
+	ASSERT_EQUALS(0, image[8]);
+	ASSERT_EQUALS(3, image[9]);
+	ASSERT_EQUALS(sides, image[10]);
+	ASSERT_EQUALS(250, le16_at(0x0C));
+	ASSERT_EQUALS(0xFF, image[0x14]);
+
+	for (cylinder = 0; cylinder < 3; cylinder++)
+	{
+		for (side = 0; side < sides; side++)
+		{
+			const u_char *raw = &dmk_image[16 + (cylinder * sides + side) * (128 + 6250) + 128];
+			int single = (flags & DISKIMAGE_CREATE_SINGLE_DENSITY) ||
+				     (cylinder == 0 && (flags & DISKIMAGE_CREATE_FM_TRACK0)) ||
+				     (cylinder == 0 && side == 0 && (flags & DISKIMAGE_CREATE_FM_TRACK0_SIDE0));
+			u_char *cells = hfe_cells[side];
+
+			side_bytes = hfe_side(cylinder, side, cells);
+			ASSERT_EQUALS(HFE_TRACK_BYTES, side_bytes);
+			if (single)
+			{
+				/* Each FM cell is two image cells, so a byte is 32. */
+				for (i = 0; i < 6250 / 2; i++)
+				{
+					ASSERT_EQUALS(raw[i * 2], cells_byte(cells, i * 32L, 2));
+				}
+				/* The rest of gap 4 */
+				for (; i < 6272 / 2; i++)
+				{
+					ASSERT_EQUALS(0xFF, cells_byte(cells, i * 32L, 2));
+				}
+			}
+			else
+			{
+				long exceptions[256];
+				int count;
+
+				for (i = 0; i < 6250; i++)
+				{
+					ASSERT_EQUALS(raw[i], cells_byte(cells, i * 16L, 1));
+				}
+				for (; i < 6272; i++)
+				{
+					ASSERT_EQUALS(0x4E, cells_byte(cells, i * 16L, 1));
+				}
+				/* Three missing clocks for each mark: ID and data per sector,
+				   and the index mark if there is one. */
+				count = mfm_clock_exceptions(cells, side_bytes, exceptions, 256);
+				ASSERT_EQUALS(3 * 2 * (int)(cylinder == 0 && side == 0 && track0 ? track0 : spt) +
+					      ((flags & DISKIMAGE_CREATE_INDEX_MARK) ? 3 : 0), count);
+			}
+		}
+	}
+
+	ASSERT_CALL(0, _diskimage_open(&dmk, "diskimage_test.dmk", FAM_READ));
+	ASSERT_CALL(0, _diskimage_open(&hfe, TEST_IMAGE, FAM_READ));
+	ASSERT_CALL(0, _diskimage_query_geometry(dmk, &dg));
+	ASSERT_CALL(0, _diskimage_query_geometry(hfe, &hg));
+	ASSERT_EQUALS(DISKIMAGE_HFE, hg.format);
+	ASSERT_EQUALS(dg.total_sectors, hg.total_sectors);
+	ASSERT_EQUALS(dg.sectors_track0, hg.sectors_track0);
+	ASSERT_EQUALS(dg.first_sector[1], hg.first_sector[1]);
+	for (i = 0; i < dg.total_sectors; i++)
+	{
+		diskimage_sector_info a, b;
+
+		ASSERT_CALL(0, _diskimage_query_sector(dmk, i, &a));
+		ASSERT_CALL(0, _diskimage_query_sector(hfe, i, &b));
+		ASSERT_MEM_EQUALS(&a, &b, sizeof(a));
+	}
+	_diskimage_close(dmk);
+	_diskimage_close(hfe);
+	remove("diskimage_test.dmk");
+	remove(TEST_IMAGE);
+}
+
+static void test_hfe_matches_dmk(void)
+{
+	check_hfe_matches_dmk(1, 18, 0, 5, 0);
+	check_hfe_matches_dmk(2, 18, 0, 1, DISKIMAGE_CREATE_INDEX_MARK);
+	check_hfe_matches_dmk(2, 18, 10, 1, DISKIMAGE_CREATE_FM_TRACK0 | DISKIMAGE_CREATE_SPAN_SIDES);
+	check_hfe_matches_dmk(2, 18, 10, 3, DISKIMAGE_CREATE_FM_TRACK0_SIDE0);
+	check_hfe_matches_dmk(1, 10, 0, 1, DISKIMAGE_CREATE_SINGLE_DENSITY | DISKIMAGE_CREATE_INDEX_MARK);
+}
+
+static void test_create_hfe(void)
+{
+	check_create_tracked(DISKIMAGE_HFE);
+
+	/* Header, a block of track table, then 49 blocks a track. */
+	remove(TEST_IMAGE);
+	ASSERT_CALL(0, _diskimage_create(TEST_IMAGE, DISKIMAGE_HFE, 1, 35, 256, 18, 0, 1, 0xFF));
+	ASSERT_EQUALS(1024 + 35 * HFE_TRACK_BLOCKS * 512, read_image());
+	ASSERT_EQUALS(1, le16_at(0x12));
+	ASSERT_EQUALS(2, le16_at(0x200));
+	ASSERT_EQUALS(HFE_TRACK_BYTES * 2, le16_at(0x202));
+	ASSERT_EQUALS(0xFF, image[0x200 + 35 * 4]);	/* unused track table entries */
+	ASSERT_EQUALS(0xFF, image[0x3FF]);
+	ASSERT_EQUALS(2 + HFE_TRACK_BLOCKS, le16_at(0x204));
+	ASSERT_EQUALS(1, image[0x0A]);
+	ASSERT_EQUALS(0x00, image[0x0B]);	/* MFM */
+	ASSERT_EQUALS(0xFF, image[0x16]);	/* track 0 is no different */
+	ASSERT_EQUALS(0xFF, image[0x1A]);	/* unused bytes */
+	ASSERT_EQUALS(0xFF, image[0x1FF]);
+	check_created(35 * 18, 256, 0xFF);
+	remove(TEST_IMAGE);
+
+	/* A single density track 0 is named in the header. */
+	create_pair(DISKIMAGE_HFE, TEST_IMAGE, 2, 2, 18, 10, 1, DISKIMAGE_CREATE_FM_TRACK0_SIDE0);
+	read_image();
+	ASSERT_EQUALS(0x00, image[0x0B]);
+	ASSERT_EQUALS(0x00, image[0x16]);
+	ASSERT_EQUALS(0x02, image[0x17]);
+	ASSERT_EQUALS(0xFF, image[0x18]);
+	remove(TEST_IMAGE);
+
+	create_pair(DISKIMAGE_HFE, TEST_IMAGE, 1, 2, 10, 0, 1, DISKIMAGE_CREATE_SINGLE_DENSITY);
+	read_image();
+	ASSERT_EQUALS(0x02, image[0x0B]);
+	ASSERT_EQUALS(0xFF, image[0x16]);
+	remove(TEST_IMAGE);
+}
+
+static void test_create_hfe_short_track0(void)
+{
+	check_create_short_track0(DISKIMAGE_HFE);
+}
+
+/* A write changes only the sector's cells, and they stay valid MFM, clocks
+   included at both ends. */
+static void test_hfe_write_keeps_clocks(void)
+{
+	static u_char before[HFE_SIDE_BYTES];
+	long exceptions_before[256], exceptions_after[256];
+	int count_before, count_after, k;
+	diskimage_id disk;
+	u_char out[256], buffer[256];
+	u_int size = sizeof(buffer);
+	long side_bytes, changed = 0, n;
+
+	remove(TEST_IMAGE);
+	ASSERT_CALL(0, _diskimage_create(TEST_IMAGE, DISKIMAGE_HFE, 1, 2, 256, 18, 0, 5, 0xFF));
+	read_image();
+	side_bytes = hfe_side(1, 0, before);
+	count_before = mfm_clock_exceptions(before, side_bytes, exceptions_before, 256);
+
+	/* All zero data puts clocks between the bits; the CRC that follows ends
+	   on whatever bit it ends on. */
+	memset(out, 0x00, sizeof(out));
+	out[255] = 0x01;
+	for (k = 0; k < 18; k++)
+	{
+		ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, RW));
+		out[0] = (u_char)k;
+		ASSERT_CALL(0, _diskimage_write_sector(disk, 1, 0, k + 1, out, 256));
+		ASSERT_CALL(0, _diskimage_close(disk));
+	}
+
+	read_image();
+	hfe_side(1, 0, hfe_cells[0]);
+	count_after = mfm_clock_exceptions(hfe_cells[0], side_bytes, exceptions_after, 256);
+	ASSERT_EQUALS(count_before, count_after);
+	ASSERT_MEM_EQUALS(exceptions_before, exceptions_after, count_before * sizeof(long));
+	for (n = 0; n < side_bytes; n++)
+		changed += before[n] != hfe_cells[0][n];
+	ASSERT("each sector's cells, about 2 x 258 bytes, changed", changed > 18 * 400 && changed < 18 * 520);
+
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	for (k = 0; k < 18; k++)
+	{
+		diskimage_sector_info info;
+
+		out[0] = (u_char)k;
+		ASSERT_CALL(0, _diskimage_read_sector(disk, 1, 0, k + 1, buffer, &size));
+		ASSERT_MEM_EQUALS(out, buffer, 256);
+		ASSERT_CALL(0, _diskimage_query_sector(disk, 18 + k, &info));
+		ASSERT_EQUALS(0, info.flags);
+	}
+	ASSERT_CALL(0, _diskimage_read_sector(disk, 0, 0, 1, buffer, &size));
+	ASSERT_EQUALS(0xFF, buffer[0]);
+	_diskimage_close(disk);
+	remove(TEST_IMAGE);
+}
+
+/* Single density sectors are written as FM, each cell two image cells. */
+static void test_hfe_write_single_density_reads_back(void)
+{
+	diskimage_id disk;
+	u_char out[256], buffer[256];
+	u_int size = sizeof(buffer);
+	long side_bytes, i;
+
+	create_pair(DISKIMAGE_HFE, TEST_IMAGE, 1, 2, 18, 10, 1, DISKIMAGE_CREATE_FM_TRACK0_SIDE0);
+	fill_pattern(out, 256, 9);
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, RW));
+	ASSERT_CALL(0, _diskimage_write_sector(disk, 0, 0, 10, out, 256));
+	ASSERT_CALL(0, _diskimage_close(disk));
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	ASSERT_CALL(0, _diskimage_read_sector(disk, 0, 0, 10, buffer, &size));
+	ASSERT_MEM_EQUALS(out, buffer, 256);
+	ASSERT_CALL(0, _diskimage_read_sector(disk, 0, 0, 9, buffer, &size));
+	ASSERT_EQUALS(0xE5, buffer[0]);
+	_diskimage_close(disk);
+
+	/* Pulses stay in the first of each pair of cells. */
+	read_image();
+	side_bytes = hfe_side(0, 0, hfe_cells[0]);
+	for (i = 1; i < side_bytes * 8; i += 2)
+	{
+		ASSERT_EQUALS(0, cell_at(hfe_cells[0], i));
+	}
+	remove(TEST_IMAGE);
+}
+
+/* Change a data bit in the file, as a bad read would leave it. */
+static void flip_data_cell(int cylinder, int side, long cell)
+{
+	long side_bytes;
+	long start = hfe_track(cylinder, &side_bytes);
+	long n = cell >> 3;
+
+	image[start + n / 256 * 512 + side * 256 + n % 256] ^= (u_char)(1 << (cell & 7));
+}
+
+static void test_hfe_crc_error_then_rewrite(void)
+{
+	diskimage_id disk;
+	diskimage_sector_info info;
+	u_char out[256], buffer[256];
+	u_int size = sizeof(buffer);
+	long image_size, side_bytes, t;
+
+	remove(TEST_IMAGE);
+	ASSERT_CALL(0, _diskimage_create(TEST_IMAGE, DISKIMAGE_HFE, 1, 1, 256, 18, 0, 1, 0x00));
+	image_size = read_image();
+	side_bytes = hfe_side(0, 0, hfe_cells[0]);
+	t = find_data_cell(hfe_cells[0], side_bytes);
+	ASSERT("found the data", t > 0);
+	flip_data_cell(0, 0, t + 3);	/* the second bit of the first data byte */
+	write_image(image_size);
+
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, RW));
+	ASSERT_CALL(0, _diskimage_query_sector(disk, 0, &info));
+	ASSERT_EQUALS(DISKIMAGE_SECTOR_CRC_ERROR, info.flags);
+	ASSERT_CALL(EOS_CRC, _diskimage_read_sector(disk, 0, 0, 1, buffer, &size));
+	ASSERT_EQUALS(0x40, buffer[0]);
+	fill_pattern(out, 256, 1);
+	ASSERT_CALL(0, _diskimage_write_sector(disk, 0, 0, 1, out, 256));
+	ASSERT_CALL(0, _diskimage_query_sector(disk, 0, &info));
+	ASSERT_EQUALS(0, info.flags);
+	ASSERT_CALL(0, _diskimage_close(disk));
+
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	ASSERT_CALL(0, _diskimage_read_sector(disk, 0, 0, 1, buffer, &size));
+	ASSERT_MEM_EQUALS(out, buffer, 256);
+	_diskimage_close(disk);
+	remove(TEST_IMAGE);
+}
+
+/* An HFE made elsewhere may hold FM at its own rate, one image cell to an
+   FM cell, or with the pulses in the second of a pair of cells. */
+static void test_hfe_other_fm_rates(void)
+{
+	static u_char narrow[HFE_SIDE_BYTES / 2];
+	diskimage_id disk;
+	diskimage_geometry g;
+	u_char buffer[256];
+	u_int size = sizeof(buffer);
+	long side_bytes, start, t, n;
+
+	/* Pulses one cell later */
+	create_pair(DISKIMAGE_HFE, TEST_IMAGE, 1, 1, 10, 0, 1, DISKIMAGE_CREATE_SINGLE_DENSITY);
+	read_image();
+	side_bytes = hfe_side(0, 0, hfe_cells[0]);
+	start = hfe_track(0, &side_bytes);
+	memset(hfe_cells[1], 0, sizeof(hfe_cells[1]));
+	for (t = 0; t + 1 < side_bytes * 8; t++)
+		if (cell_at(hfe_cells[0], t))
+			hfe_cells[1][(t + 1) >> 3] |= (u_char)(1 << ((t + 1) & 7));
+	for (n = 0; n < side_bytes; n++)
+		image[start + n / 256 * 512 + n % 256] = hfe_cells[1][n];
+	write_image(1024 + HFE_TRACK_BLOCKS * 512);
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	ASSERT_CALL(0, _diskimage_query_geometry(disk, &g));
+	ASSERT_EQUALS(10, g.total_sectors);
+	ASSERT_CALL(0, _diskimage_read_sector(disk, 0, 0, 10, buffer, &size));
+	ASSERT_EQUALS(0xE5, buffer[255]);
+	_diskimage_close(disk);
+
+	/* A write keeps the pulses where the track has them, as hxcfe and
+	   other tools that read the image need them there. */
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, RW));
+	fill_pattern(buffer, 256, 7);
+	ASSERT_CALL(0, _diskimage_write_sector(disk, 0, 0, 5, buffer, 256));
+	_diskimage_close(disk);
+	read_image();
+	hfe_side(0, 0, hfe_cells[1]);
+	for (t = 0; t < side_bytes * 8; t += 2)
+		ASSERT_EQUALS(0, cell_at(hfe_cells[1], t));
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	memset(buffer, 0, sizeof(buffer));
+	ASSERT_CALL(0, _diskimage_read_sector(disk, 0, 0, 5, buffer, &size));
+	{
+		u_char want[256];
+
+		fill_pattern(want, 256, 7);
+		ASSERT_MEM_EQUALS(want, buffer, 256);
+	}
+	_diskimage_close(disk);
+
+	/* One image cell to an FM cell, at 125 kbit/s: half as many cells */
+	memset(narrow, 0, sizeof(narrow));
+	for (t = 0; t < side_bytes * 4; t++)
+		if (cell_at(hfe_cells[0], t * 2))
+			narrow[t >> 3] |= (u_char)(1 << (t & 7));
+	image[0x0C] = 125;
+	image[0x202] = (u_char)(side_bytes & 0xFF);	/* both sides of half the length */
+	image[0x203] = (u_char)(side_bytes >> 8);
+	memset(&image[start], 0, HFE_TRACK_BLOCKS * 512);
+	for (n = 0; n < side_bytes / 2; n++)
+		image[start + n / 256 * 512 + n % 256] = narrow[n];
+	write_image(1024 + HFE_TRACK_BLOCKS * 512);
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, RW));
+	ASSERT_CALL(0, _diskimage_query_geometry(disk, &g));
+	ASSERT_EQUALS(10, g.total_sectors);
+	fill_pattern(buffer, 256, 4);
+	ASSERT_CALL(0, _diskimage_write_sector(disk, 0, 0, 3, buffer, 256));
+	_diskimage_close(disk);
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	memset(buffer, 0, sizeof(buffer));
+	ASSERT_CALL(0, _diskimage_read_sector(disk, 0, 0, 3, buffer, &size));
+	{
+		u_char want[256];
+
+		fill_pattern(want, 256, 4);
+		ASSERT_MEM_EQUALS(want, buffer, 256);
+	}
+	ASSERT_CALL(0, _diskimage_read_sector(disk, 0, 0, 4, buffer, &size));
+	ASSERT_EQUALS(0xE5, buffer[0]);
+	_diskimage_close(disk);
+	remove(TEST_IMAGE);
+}
+
+static void test_hfe_rejects(void)
+{
+	diskimage_id disk;
+	diskimage_format format;
+	long size;
+
+	remove(TEST_IMAGE);
+	ASSERT_CALL(0, _diskimage_create(TEST_IMAGE, DISKIMAGE_HFE, 1, 2, 256, 18, 0, 1, 0xFF));
+	size = read_image();
+
+	/* Version 2 has opcodes in its tracks */
+	image[8] = 1;
+	write_image(size);
+	ASSERT_CALL(0, _diskimage_identify(TEST_IMAGE, &format));
+	ASSERT_EQUALS(DISKIMAGE_HFE, format);
+	ASSERT_CALL(EOS_WT, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+
+	/* Version 3 is recognized, rather than taken for a raw image, and refused */
+	image[8] = 0;
+	memcpy(image, "HXCHFEV3", 8);
+	write_image(size);
+	ASSERT_CALL(0, _diskimage_identify(TEST_IMAGE, &format));
+	ASSERT_EQUALS(DISKIMAGE_HFE, format);
+	ASSERT_CALL(EOS_WT, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+
+	/* A track past the end of the file */
+	memcpy(image, "HXCPICFE", 8);
+	write_image(size - 512);
+	ASSERT_CALL(EOS_WT, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+
+	/* No tracks, or three sides */
+	image[9] = 0;
+	write_image(size);
+	ASSERT_CALL(EOS_WT, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	image[9] = 2;
+	image[10] = 3;
+	write_image(size);
+	ASSERT_CALL(EOS_WT, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	image[10] = 1;
+
+	/* The track table over the header */
+	image[0x200] = 0;
+	write_image(size);
+	ASSERT_CALL(EOS_WT, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	remove(TEST_IMAGE);
+
+	/* Too short to have a header */
+	memcpy(image, "HXCPICFE", 8);
+	write_image(256);
+	ASSERT_CALL(0, _diskimage_identify(TEST_IMAGE, &format));
+	ASSERT_EQUALS(DISKIMAGE_RAW, format);
+	remove(TEST_IMAGE);
+}
+
+static void test_hfe_write_protect(void)
+{
+	diskimage_id disk;
+	u_char buffer[256];
+
+	check_set_write_protect(DISKIMAGE_HFE);
+
+	remove(TEST_IMAGE);
+	ASSERT_CALL(0, _diskimage_create(TEST_IMAGE, DISKIMAGE_HFE, 1, 2, 256, 18, 0, 1, 0xFF));
+	ASSERT_CALL(0, _diskimage_set_write_protect(TEST_IMAGE, 1));
+	read_image();
+	ASSERT_EQUALS(0x00, image[0x14]);
+	memset(buffer, 0, sizeof(buffer));
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, RW));
+	ASSERT_CALL(EOS_WP, _diskimage_write_sector(disk, 0, 0, 1, buffer, 256));
+	_diskimage_close(disk);
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, RW | DISKIMAGE_IGNORE_WRITE_PROTECT));
+	ASSERT_CALL(0, _diskimage_write_sector(disk, 0, 0, 1, buffer, 256));
+	_diskimage_close(disk);
+	ASSERT_CALL(0, _diskimage_set_write_protect(TEST_IMAGE, 0));
+	read_image();
+	ASSERT_EQUALS(0xFF, image[0x14]);
+	remove(TEST_IMAGE);
+}
+
+static void test_hfe_byte_regions(void)
+{
+	diskimage_id disk;
+	diskimage_byte_info info;
+	long side_bytes, start, data_cell, n, offset;
+
+	remove(TEST_IMAGE);
+	ASSERT_CALL(0, _diskimage_create(TEST_IMAGE, DISKIMAGE_HFE, 1, 2, 256, 18, 0, 1, 0x00));
+	read_image();
+	side_bytes = hfe_side(0, 0, hfe_cells[0]);
+	start = hfe_track(0, &side_bytes);
+
+	/* Sector 1 is first on the track. */
+	data_cell = find_data_cell(hfe_cells[0], side_bytes);
+	ASSERT("found the data mark", data_cell > 0);
+
+	ASSERT_CALL(0, _diskimage_open(&disk, TEST_IMAGE, FAM_READ));
+	ASSERT_CALL(0, _diskimage_query_byte(disk, 0, &info));
+	ASSERT_EQUALS(DISKIMAGE_BYTE_HEADER, info.region.kind);
+	ASSERT_EQUALS(start, info.region.end);
+
+	/* Byte 200 of the data is in a later block than the start. */
+	for (n = 0; n < 256; n += 50)
+	{
+		long cell_byte = (data_cell + n * 16 + 8) / 8;
+
+		offset = start + cell_byte / 256 * 512 + cell_byte % 256;
+		ASSERT_CALL(0, _diskimage_query_byte(disk, offset, &info));
+		ASSERT_EQUALS(DISKIMAGE_BYTE_DATA, info.region.kind);
+		ASSERT_EQUALS(0, info.region.step);
+		ASSERT_EQUALS(n, info.region.index);
+		ASSERT_EQUALS(1, info.region.sector.sector);
+		ASSERT_EQUALS(1, info.region.logical);
+		ASSERT("the region stays in its block", info.region.start / 256 == (info.region.end - 1) / 256);
+	}
+
+	/* Side 1 of a single sided image */
+	ASSERT_CALL(0, _diskimage_query_byte(disk, start + 256, &info));
+	ASSERT_EQUALS(DISKIMAGE_BYTE_UNUSED, info.region.kind);
+	ASSERT_EQUALS(start + 256, info.region.start);
+	ASSERT_EQUALS(start + 512, info.region.end);
+
+	/* Gap 1 is before the first ID. */
+	ASSERT_CALL(0, _diskimage_query_byte(disk, start + 4, &info));
+	ASSERT_EQUALS(DISKIMAGE_BYTE_GAP, info.region.kind);
+	ASSERT_EQUALS(0, info.has_previous);
+	ASSERT_EQUALS(1, info.has_next);
+	ASSERT_EQUALS(DISKIMAGE_BYTE_ID, info.next.kind);
+	ASSERT_EQUALS(info.region.end, info.next.start);
+	ASSERT_CALL(EOS_EOF, _diskimage_query_byte(disk, info.file_size, &info));
+	_diskimage_close(disk);
+	remove(TEST_IMAGE);
+}
+
+/* DMK track lengths */
+
+static void test_track_length_named(void)
+{
+	u_int length = 0;
+
+	ASSERT_CALL(0, _diskimage_track_length_named("hfe", &length));
+	ASSERT_EQUALS(DISKIMAGE_TRACK_LENGTH_HFE, length);
+	ASSERT_CALL(0, _diskimage_track_length_named("HFE", &length));
+	ASSERT_EQUALS(DISKIMAGE_TRACK_LENGTH_HFE, length);
+	ASSERT_CALL(0, _diskimage_track_length_named("6400", &length));
+	ASSERT_EQUALS(6400, length);
+	ASSERT_CALL(0, _diskimage_track_length_named("0x1900", &length));
+	ASSERT_EQUALS(0x1900, length);
+	ASSERT_CALL(0, _diskimage_track_length_named("6378", &length));
+	ASSERT_CALL(0, _diskimage_track_length_named("10560", &length));
+	ASSERT_CALL(EOS_IA, _diskimage_track_length_named("6377", &length));
+	ASSERT_CALL(EOS_IA, _diskimage_track_length_named("10561", &length));
+	ASSERT_CALL(EOS_IA, _diskimage_track_length_named("6400x", &length));
+	ASSERT_CALL(EOS_IA, _diskimage_track_length_named("", &length));
+	ASSERT_CALL(EOS_IA, _diskimage_track_length_named("-6400", &length));
+	ASSERT_CALL(EOS_IA, _diskimage_track_length_named("hfes", &length));
+
+	ASSERT_EQUALS(1, _diskimage_track_length_fits(DISKIMAGE_RAW, DISKIMAGE_TRACK_LENGTH_DEFAULT));
+	ASSERT_EQUALS(1, _diskimage_track_length_fits(DISKIMAGE_DMK, DISKIMAGE_TRACK_LENGTH_HFE));
+	ASSERT_EQUALS(1, _diskimage_track_length_fits(DISKIMAGE_HFE, DISKIMAGE_TRACK_LENGTH_HFE));
+	ASSERT_EQUALS(0, _diskimage_track_length_fits(DISKIMAGE_SDF, DISKIMAGE_TRACK_LENGTH_HFE));
+	ASSERT_EQUALS(1, _diskimage_track_length_fits(DISKIMAGE_DMK, 7000));
+	ASSERT_EQUALS(0, _diskimage_track_length_fits(DISKIMAGE_HFE, 7000));
+	ASSERT_EQUALS(0, _diskimage_track_length_fits(DISKIMAGE_DMK, 6000));
+}
+
+static void check_dmk_track_length(u_int setting, u_int length, u_int flags)
+{
+	static const u_int one_based[2] = { 1, 1 };
+	long size, track;
+	u_int t;
+
+	remove(TEST_IMAGE);
+	_diskimage_set_track_length(setting);
+	ASSERT_CALL(0, _diskimage_create_ex(TEST_IMAGE, DISKIMAGE_DMK, 2, 3, 256, 18, 10, 1, one_based, 0x5A, flags));
+	_diskimage_set_track_length(DISKIMAGE_TRACK_LENGTH_DEFAULT);
+	size = read_image();
+	ASSERT_EQUALS(16 + 3 * 2 * (long)length, size);
+	ASSERT_EQUALS(length, le16_at(2));
+
+	/* The extra bytes are gap 4: $4E, or $FF on a single density track. */
+	for (t = 0; t < 6; t++)
+	{
+		track = 16 + t * (long)length;
+		ASSERT_EQUALS(0, count_other(track + 128 + 6250, track + length,
+					     (t == 0 && (flags & DISKIMAGE_CREATE_FM_TRACK0_SIDE0)) ? 0xFF : 0x4E));
+	}
+	check_created(2 * 3 * 18 - 8, 256, 0x5A);
+	remove(TEST_IMAGE);
+}
+
+static void test_dmk_track_length(void)
+{
+	check_dmk_track_length(DISKIMAGE_TRACK_LENGTH_DEFAULT, 0x18EA, 0);
+	check_dmk_track_length(DISKIMAGE_TRACK_LENGTH_HFE, 0x1900, 0);
+	check_dmk_track_length(DISKIMAGE_TRACK_LENGTH_HFE, 0x1900, DISKIMAGE_CREATE_FM_TRACK0_SIDE0);
+	check_dmk_track_length(10560, 10560, 0);
+
+	/* Other formats refuse a setting, and leave no file. */
+	remove(TEST_IMAGE);
+	_diskimage_set_track_length(DISKIMAGE_TRACK_LENGTH_HFE);
+	ASSERT_EQUALS(DISKIMAGE_TRACK_LENGTH_HFE, _diskimage_track_length());
+	ASSERT_CALL(EOS_IA, _diskimage_create(TEST_IMAGE, DISKIMAGE_SDF, 1, 35, 256, 18, 0, 1, 0xFF));
+	ASSERT_CALL(EOS_IA, _diskimage_create(TEST_IMAGE, DISKIMAGE_RAW, 1, 35, 256, 18, 0, 1, 0xFF));
+	ASSERT_CALL(0, _diskimage_create(TEST_IMAGE, DISKIMAGE_HFE, 1, 2, 256, 18, 0, 1, 0xFF));
+	remove(TEST_IMAGE);
+	_diskimage_set_track_length(7000);
+	ASSERT_CALL(EOS_IA, _diskimage_create(TEST_IMAGE, DISKIMAGE_HFE, 1, 2, 256, 18, 0, 1, 0xFF));
+	_diskimage_set_track_length(6000);
+	ASSERT_CALL(EOS_IA, _diskimage_create(TEST_IMAGE, DISKIMAGE_DMK, 1, 2, 256, 18, 0, 1, 0xFF));
+
+	/* The padding does not make room for a format that would not fit. */
+	_diskimage_set_track_length(DISKIMAGE_DMK_TRACK_LENGTH_MAX);
+	ASSERT_CALL(EOS_IA, _diskimage_create(TEST_IMAGE, DISKIMAGE_DMK, 1, 35, 256, 20, 0, 1, 0xFF));
+	_diskimage_set_track_length(DISKIMAGE_TRACK_LENGTH_DEFAULT);
+	ASSERT_EQUALS(EOS_PNNF, _diskimage_identify(TEST_IMAGE, (diskimage_format[]){DISKIMAGE_UNKNOWN}));
+}
+
 int main(void)
 {
 	RUN(test_identify_missing_file);
@@ -2776,5 +3452,18 @@ int main(void)
 	RUN(test_format_names);
 	RUN(test_byte_tracks);
 	RUN(test_byte_linear);
+
+	RUN(test_create_hfe);
+	RUN(test_create_hfe_short_track0);
+	RUN(test_hfe_matches_dmk);
+	RUN(test_hfe_write_keeps_clocks);
+	RUN(test_hfe_write_single_density_reads_back);
+	RUN(test_hfe_crc_error_then_rewrite);
+	RUN(test_hfe_other_fm_rates);
+	RUN(test_hfe_rejects);
+	RUN(test_hfe_write_protect);
+	RUN(test_hfe_byte_regions);
+	RUN(test_track_length_named);
+	RUN(test_dmk_track_length);
 	return TEST_REPORT();
 }

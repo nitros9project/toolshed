@@ -47,6 +47,10 @@ error_code di_index_read(diskimage_id disk, long long index, void *buffer)
 	}
 
 	sector = &disk->table[index];
+	if (disk->format == DISKIMAGE_HFE)
+	{
+		return di_hfe_read(disk, sector, buffer);
+	}
 	if (sector->step == 1)
 	{
 		ec = di_read_at(disk, sector->data_off, buffer, sector->size);
@@ -198,6 +202,10 @@ error_code di_index_write(diskimage_id disk, long long index, const void *buffer
 	if (disk->format == DISKIMAGE_JVC)
 	{
 		ec = di_write_at(disk, sector->data_off, buffer, sector->size);
+	}
+	else if (disk->format == DISKIMAGE_HFE)
+	{
+		ec = di_hfe_write(disk, sector, buffer);
 	}
 	else
 	{

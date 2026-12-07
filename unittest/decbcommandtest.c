@@ -646,6 +646,7 @@ void test_decb_command_dskini_formats()
 	check_dskini_format("", "test_fmt.dmk", DISKIMAGE_DMK);
 	check_dskini_format("", "test_fmt.SDF", DISKIMAGE_SDF);
 	check_dskini_format("", "test_fmt.vdk", DISKIMAGE_VDK);
+	check_dskini_format("", "test_fmt.hfe", DISKIMAGE_HFE);
 	check_dskini_format("", "test_fmt.dsk", DISKIMAGE_RAW);
 	/* A JVC image of this layout needs no header, and so is raw. */
 	check_dskini_format("", "test_fmt.jvc", DISKIMAGE_RAW);
@@ -654,6 +655,41 @@ void test_decb_command_dskini_formats()
 	check_dskini_format("-fdmk", "test_fmt.dsk", DISKIMAGE_DMK);
 	check_dskini_format("-fDMK -4", "test_fmt.dat", DISKIMAGE_DMK);
 	check_dskini_format("-fraw", "test_fmt.dmk", DISKIMAGE_RAW);
+	check_dskini_format("-fhfe", "test_fmt.dsk", DISKIMAGE_HFE);
+
+	/* A DMK track length; HFE tracks are already that length */
+	check_dskini_format("-Lhfe", "test_fmt.dmk", DISKIMAGE_DMK);
+	remove("test_fmt.dmk");
+	status = system("../decb/decb dskini -Lhfe test_fmt.dmk > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+	{
+		FILE *fp = fopen("test_fmt.dmk", "rb");
+		u_char header[4];
+		int got;
+
+		ASSERT("the image was made", fp != NULL);
+		got = (int) fread(header, 1, sizeof(header), fp);
+		ASSERT_EQUALS(4, got);
+		fseek(fp, 0, SEEK_END);
+		ASSERT_EQUALS(16 + 35 * 0x1900, ftell(fp));
+		fclose(fp);
+		ASSERT_EQUALS(0x00, header[2]);
+		ASSERT_EQUALS(0x19, header[3]);
+	}
+	check_dskini_format("-L0x1A00 -4", "test_fmt.dmk", DISKIMAGE_DMK);
+	check_dskini_format("-Lhfe", "test_fmt.hfe", DISKIMAGE_HFE);
+	remove("test_fmt.sdf");
+	status = system("../decb/decb dskini -Lhfe test_fmt.sdf > /dev/null 2>&1");
+	ASSERT_NEQUALS(0, status);
+	status = system("../decb/decb dskini -L6400 test_fmt.hfe > /dev/null 2>&1");
+	ASSERT_NEQUALS(0, status);
+	status = system("../decb/decb dskini -L6000 test_fmt.dmk > /dev/null 2>&1");
+	ASSERT_NEQUALS(0, status);
+	{
+		FILE *fp = fopen("test_fmt.sdf", "rb");
+
+		ASSERT("nothing was made", fp == NULL);
+	}
 
 	/* It is found to be Disk BASIC */
 	remove("test_fmt.dmk");
