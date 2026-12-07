@@ -10,6 +10,13 @@
 * **FLEX filenames**: A file whose name FLEX wouldn't make, such as `A*B.TXT`, can now be read, copied, renamed and deleted by the name its directory entry has; it used to be refused as a badly formed pathname, which also stopped `cflex dsave` there. Files copied to the host, by `copy` into a folder or by `dsave`, get "_" in place of characters the host can't hold, using the new `TSHostSafeName`. If two names become the same, `dsave` gives the changed one "~1", "~2" and so on, so no file replaces another.
 * **Disk image creation**: Added `_diskimage_create_ex`, which can make DMK and SDF images with a single density track 0, or every track single density, and sector numbers that carry on across the second side, as FLEX disks need.
 
+### Bug Fixes
+
+* **`os9 modbust`**: A module whose size is smaller than its header no longer makes modbust write past its buffer, and one that says it is bigger than the rest of the file, or whose name doesn't end inside it, is refused rather than read past. OS-9/68K names, which end with a zero byte, are read as such. A module named with a `/`, or `..`, is not written outside the current directory. A module that can't be written out is now an error.
+* **`os9 padrom`**: Write errors, such as a full disk image, are reported instead of ignored, and so is running out of memory with `-b`. The error names the file. A pad size or `-c` value that isn't one is refused, and the library's `TSPadROM` refuses a negative size instead of padding nearly 4 GiB.
+* **`os9 id`**: An image name too long for its buffer no longer overflows it, a sector 0 that can't be read is reported instead of shown as garbage, and a disk name that fills all 32 bytes is no longer shown with the bytes after it. An error opening an image is reported once.
+* **`os9` exit status**: An error code past 255, such as padrom's 258, now exits with 1. It used to keep only its low 8 bits, so 258 exited as 2, and a code of 256 or 1024 would have exited as 0.
+
 ## [v2.7.0] - 2026-11-19
 
 ### New Features & Enhancements
