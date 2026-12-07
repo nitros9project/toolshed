@@ -110,6 +110,13 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "Error: %d - %s\n", ec, TSReportError(ec));
 	}
 
+	/* An exit status keeps only the low 8 bits, so a code past 255 (such as
+	   EOS_PADROM) would turn into another code, or into 0 and success. */
+	if (ec > 255)
+	{
+		return (1);
+	}
+
 	return (ec);
 }
 

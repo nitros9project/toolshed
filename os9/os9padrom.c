@@ -66,9 +66,30 @@ int os9padrom(int argc, char **argv)
 					{
 						p++;
 					}
-					q = p + strlen(p) - 1;
-					padChar = StrToInt(p);
-					p = q;
+					{
+						int value;
+
+						if (*p == '\0')
+						{
+							fprintf(stderr,
+								"%s: -c needs a pad character\n",
+								argv[0]);
+
+							return (EOS_IA);
+						}
+						q = p + strlen(p) - 1;
+						value = StrToInt(p);
+						if (value < 0 || value > 255)
+						{
+							fprintf(stderr,
+								"%s: pad character '%s' is not 0 to 255\n",
+								argv[0], p);
+
+							return (EOS_IA);
+						}
+						padChar = (char) value;
+						p = q;
+					}
 					break;
 
 				case '?':
@@ -104,10 +125,10 @@ int os9padrom(int argc, char **argv)
 				if (padSize <= 0)
 				{
 					fprintf(stderr,
-						"%s: illegal pad size\n",
-						argv[0]);
+						"%s: illegal pad size '%s'\n",
+						argv[0], argv[i]);
 
-					return 1;
+					return (EOS_IA);
 				}
 			}
 			else
@@ -117,12 +138,20 @@ int os9padrom(int argc, char **argv)
 					       padAtStart);
 				if (ec != 0)
 				{
-					break;
+					fprintf(stderr,
+						"%s: error %d padding '%s'\n",
+						argv[0], ec, file);
+
+					return ec;
 				}
 			}
 		}
 	}
 
+	if (file == NULL)
+	{
+		show_help(helpMessage);
+	}
 
 	return ec;
 }

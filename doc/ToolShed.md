@@ -956,6 +956,8 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 
 The modbust command will create separate files, each containing an OS-9 module, from a single file that contains one or more merged OS-9 modules. The resulting files are created on the host file system, and the names of the files reflect the name of the module.
 
+Both OS-9/6809 and OS-9/68K modules are busted. A module whose header can't be right (a size smaller than its header or past the end of the file, or a name that doesn't end inside the module) stops modbust with an error, as does a module whose name isn't a plain file name, such as one with a `/` in it. The modules before it are still written.
+
 ---
 
 <h3 id="padrom">PADROM - Pad a file to a specific length</h3>
@@ -974,6 +976,8 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 #### Description
 
 The padrom command extends the size of a file to the passed size with the passed padding character.
+
+The pad character must be from 0 to 255. A file already bigger than the pad size is left as it is, and padrom stops there with an error that names the file.
 
 ---
 

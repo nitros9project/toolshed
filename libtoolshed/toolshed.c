@@ -17,6 +17,7 @@ const char *EOS_BPNAM_str = "badly formed pathname";
 const char *EOS_PNNF_str = "pathname not found";
 const char *EOS_WRITE_str = "error writing to file";
 const char *EOS_DF_str = "disk is filled to capacity";
+const char *EOS_BMID_str = "bad module header";
 const char *EOS_PADROM_str = "file is larger than pad size";
 const char *EOS_WT_str = "attempt to read an incompatible media";
 const char *EOS_MF_str = "memory full";
@@ -72,6 +73,10 @@ const char *TSReportError(error_code te)
 
 	case EOS_PADROM:
 		return EOS_PADROM_str;
+		break;
+
+	case EOS_BMID:
+		return EOS_BMID_str;
 		break;
 
 	case EOS_WT:
@@ -179,13 +184,48 @@ error_code TSDelete(char *pathlist)
 
 
 
+/* Write count copies of padChar. */
+static error_code pad_bytes(coco_path_id path, char padChar, u_int count)
+{
+	char fill[256];
+	error_code ec;
+
+	memset(fill, padChar, sizeof(fill));
+	while (count > 0)
+	{
+		u_int want = count < sizeof(fill) ? count : (u_int) sizeof(fill);
+		u_int size = want;
+
+		ec = _coco_write(path, fill, &size);
+		if (ec != 0)
+		{
+			return ec;
+		}
+		if (size != want)
+		{
+			return EOS_WRITE;
+		}
+		count -= want;
+	}
+
+	return 0;
+}
+
+
+/* Pad a file to padSize bytes with padChar, at its end or, with padAtStart,
+   before its contents.  A file bigger than padSize is refused. */
 error_code TSPadROM(char *pathlist, int padSize, char padChar, int padAtStart)
 {
 	error_code ec = 0;
 	coco_path_id path;
-	int j;
 	u_int fileSize;
+	char *contents = NULL;
 
+
+	if (padSize < 0)
+	{
+		return EOS_IA;
+	}
 
 	ec = _coco_open(&path, pathlist, FAM_READ | FAM_WRITE);
 
@@ -204,14 +244,14 @@ error_code TSPadROM(char *pathlist, int padSize, char padChar, int padAtStart)
 		return ec;
 	}
 
-	if (padSize == fileSize)
+	if ((u_int) padSize == fileSize)
 	{
 		_coco_close(path);
 
 		return 0;
 	}
 
-	if (padSize < fileSize)
+	if ((u_int) padSize < fileSize)
 	{
 		_coco_close(path);
 
@@ -220,50 +260,61 @@ error_code TSPadROM(char *pathlist, int padSize, char padChar, int padAtStart)
 
 	if (padAtStart == 0)
 	{
-		_coco_seek(path, fileSize, SEEK_SET);
-
-		for (j = 0; j < padSize - fileSize; j++)
+		ec = _coco_seek(path, fileSize, SEEK_SET);
+		if (ec == 0)
 		{
-			u_int size = 1;
-
-			_coco_write(path, &padChar, &size);
+			ec = pad_bytes(path, padChar, padSize - fileSize);
 		}
 	}
 	else
 	{
-		// read contents
-		char *contents = malloc(fileSize);
-		if (contents != NULL)
+		/* Keep the contents, then write the padding and the contents
+		   back after it. */
+		if (fileSize > 0)
 		{
 			u_int size = fileSize;
 
-			ec = _coco_read(path, contents, &size);
-
-			if (ec == 0)
+			contents = malloc(fileSize);
+			if (contents == NULL)
 			{
-				_coco_seek(path, 0, SEEK_SET);
+				_coco_close(path);
 
-				for (j = 0; j < padSize - fileSize; j++)
-				{
-					u_int size = 1;
-
-					_coco_write(path, &padChar, &size);
-				}
-
-				size = fileSize;
-
-				_coco_write(path, contents, &fileSize);
+				return EOS_MF;
 			}
 
-			free(contents);
-			contents = NULL;
+			ec = _coco_read(path, contents, &size);
+			if (ec == 0 && size != fileSize)
+			{
+				ec = EOS_EOF;
+			}
 		}
+
+		if (ec == 0)
+		{
+			ec = _coco_seek(path, 0, SEEK_SET);
+		}
+		if (ec == 0)
+		{
+			ec = pad_bytes(path, padChar, padSize - fileSize);
+		}
+		if (ec == 0 && fileSize > 0)
+		{
+			u_int size = fileSize;
+
+			ec = _coco_write(path, contents, &size);
+			if (ec == 0 && size != fileSize)
+			{
+				ec = EOS_WRITE;
+			}
+		}
+
+		free(contents);
 	}
 
 	_coco_close(path);
 
 
-	return 0;
+	return ec;
 }
 
 

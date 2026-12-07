@@ -8,6 +8,8 @@
 #include <cocopath.h>
 #include <os9module.h>
 #include <cococonv.h>
+#include <toolshed.h>
+#include <string.h>
 
 
 static int do_modbust(char **argv, char *filename);
@@ -82,9 +84,6 @@ int os9modbust(int argc, char **argv)
 
 		if (ec != 0)
 		{
-			fprintf(stderr, "%s: error %d opening file %s\n",
-				argv[0], ec, p);
-
 			return ec;
 		}
 	}
@@ -95,156 +94,235 @@ int os9modbust(int argc, char **argv)
 
 
 
-int modbust_osk(coco_path_id path)
+/* A module must be at least as big as the header fields read from it:
+   M$ID to M$Parity for OS-9/6809, M$ID to M$Name for OS-9/68K. */
+#define OS9_HEADER	9
+#define OSK_HEADER	16
+
+/* The longest module name kept, which also bounds the host file name. */
+#define NAME_MAX_LENGTH	255
+
+
+/* Whether a module's name is safe to use as a host file name in the
+   current directory: no directories, nothing a host could take as a path. */
+static int usable_name(const char *name)
+{
+	const char *p;
+
+	if (name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+	{
+		return 0;
+	}
+
+	for (p = name; *p != '\0'; p++)
+	{
+		if (*p == '/' || *p == '\\' || *p == ':' || (u_char) *p < ' ' || (u_char) *p >= 0x7F)
+		{
+			return 0;
+		}
+	}
+
+	return 1;
+}
+
+
+/* Copy one module, whose ID has been read, to a file named for it. offset
+   is where the module starts in the merged file and remaining how many
+   bytes of the file are left from there. */
+static error_code bust_module(char *command, char *filename, coco_path_id path,
+			      const u_char *id, u_int offset, u_int remaining, int is_osk,
+			      u_int *module_size)
 {
 	error_code ec;
-	u_int size;
-	coco_path_id path2;
-	char name[256];
-	int nameoffset;
-	char buffer[256];
+	u_int header = is_osk ? OSK_HEADER : OS9_HEADER;
+	u_int size_bytes = is_osk ? 6 : 2;	/* M$SysRev and M$Size, or M$Size */
+	u_char start[6];
+	u_int size, rest, name_offset, i, length = 0;
 	u_char *module;
+	char name[NAME_MAX_LENGTH + 1];
+	int ended = 0;
+	coco_path_id out;
 	coco_file_stat fstat;
 
-	/* We have an OS-9 module - get 2 bytes then 4 byte size */
-	size = 6;
+	if (remaining < 2 + size_bytes)
+	{
+		fprintf(stderr, "%s: the module at offset %u of '%s' is cut short\n",
+			command, offset, filename);
+		return EOS_EOF;
+	}
+	size = size_bytes;
+	ec = _coco_read(path, start, &size);
+	if (ec != 0 || size != size_bytes)
+	{
+		fprintf(stderr, "%s: error %d reading the module at offset %u of '%s'\n",
+			command, ec, offset, filename);
+		return ec != 0 ? ec : EOS_EOF;
+	}
 
-	ec = _coco_read(path, buffer, &size);
-	size = int4((u_char *) buffer + 2);
-	module = (u_char *) malloc(size);
+	*module_size = is_osk ? (u_int) int4(start + 2) : (u_int) int2(start);
+	if (*module_size < header)
+	{
+		fprintf(stderr, "%s: the module at offset %u of '%s' says it is %u bytes, smaller than its header\n",
+			command, offset, filename, *module_size);
+		return EOS_BMID;
+	}
+	if (*module_size > remaining)
+	{
+		fprintf(stderr, "%s: the module at offset %u of '%s' is cut short: it says it is %u bytes, but only %u are left\n",
+			command, offset, filename, *module_size, remaining);
+		return EOS_EOF;
+	}
 
+	module = (u_char *) malloc(*module_size);
 	if (module == NULL)
 	{
-		printf("Memory allocation error\n");
-		return (1);
+		fprintf(stderr, "%s: no memory for the module at offset %u of '%s'\n",
+			command, offset, filename);
+		return EOS_MF;
+	}
+	module[0] = id[0];
+	module[1] = id[1];
+	memcpy(module + 2, start, size_bytes);
+
+	rest = *module_size - 2 - size_bytes;
+	size = rest;
+	ec = rest == 0 ? 0 : _coco_read(path, module + 2 + size_bytes, &size);
+	if (ec != 0 || size != rest)
+	{
+		free(module);
+		fprintf(stderr, "%s: the module at offset %u of '%s' is cut short\n",
+			command, offset, filename);
+		return ec != 0 && ec != EOS_EOF ? ec : EOS_EOF;
 	}
 
-	module[0] = OSK_ID0;
-	module[1] = OSK_ID1;
-	module[2] = buffer[0];
-	module[3] = buffer[1];
-	module[4] = buffer[2];
-	module[5] = buffer[3];
-	module[6] = buffer[4];
-	module[7] = buffer[5];
-	size -= 8;
-	ec = _coco_read(path, &module[8], &size);
-	nameoffset = int4(&module[12]);
-	memcpy(name, &module[nameoffset], OS9Strlen(&module[nameoffset]));
-	OS9StringToCString((u_char *) name);
+	/* An OS-9/6809 name ends with a byte with bit 7 set, an OS-9/68K
+	   one with a zero byte.  Either must end inside the module. */
+	name_offset = is_osk ? (u_int) int4(module + 12) : (u_int) int2(module + 4);
+	if (name_offset >= header && name_offset < *module_size)
+	{
+		for (i = name_offset; i < *module_size && length < NAME_MAX_LENGTH; i++)
+		{
+			if (is_osk)
+			{
+				if (module[i] == 0)
+				{
+					ended = 1;
+					break;
+				}
+				name[length++] = (char) module[i];
+			}
+			else
+			{
+				name[length++] = (char) (module[i] & 0x7F);
+				if (module[i] & 0x80)
+				{
+					ended = 1;
+					break;
+				}
+			}
+		}
+	}
+	name[length] = '\0';
+	if (!ended)
+	{
+		free(module);
+		fprintf(stderr, "%s: the module at offset %u of '%s' has no name inside it\n",
+			command, offset, filename);
+		return EOS_BMID;
+	}
+	if (!usable_name(name))
+	{
+		free(module);
+		fprintf(stderr, "%s: the module at offset %u of '%s' is named '%s', which can't be a file name\n",
+			command, offset, filename, name);
+		return EOS_BPNAM;
+	}
+
 	printf("Busting module %s...\n", name);
 
+	memset(&fstat, 0, sizeof(fstat));
 	fstat.perms = FAP_READ | FAP_WRITE;
-	ec = _coco_create(&path2, name, FAM_WRITE, &fstat);
-
+	ec = _coco_create(&out, name, FAM_WRITE, &fstat);
 	if (ec != 0)
 	{
-		printf("Error creating file %s\n", name);
-		return (1);
+		free(module);
+		fprintf(stderr, "%s: error %d creating '%s'\n", command, ec, name);
+		return ec;
 	}
 
-	size += 8;
-	_coco_write(path2, module, &size);
-	_coco_close(path2);
-
+	size = *module_size;
+	ec = _coco_write(out, module, &size);
+	if (ec == 0 && size != *module_size)
+	{
+		ec = EOS_WRITE;
+	}
+	_coco_close(out);
 	free(module);
+	if (ec != 0)
+	{
+		fprintf(stderr, "%s: error %d writing '%s'\n", command, ec, name);
+		return ec;
+	}
 
 	return 0;
 }
 
-int modbust_os9(coco_path_id path)
-{
-	error_code ec;
-	u_int size;
-	coco_path_id path2;
-	char name[256];
-	int nameoffset;
-	char buffer[256];
-	u_char *module;
-	coco_file_stat fstat;
-
-	/* We have an OS-9 module - get size */
-	size = 2;
-
-	ec = _coco_read(path, buffer, &size);
-	size = int2((u_char *) buffer);
-	module = (u_char *) malloc(size);
-
-	if (module == NULL)
-	{
-		printf("Memory allocation error\n");
-		return (1);
-	}
-
-	module[0] = 0x87;
-	module[1] = 0xCD;
-	module[2] = buffer[0];
-	module[3] = buffer[1];
-	size -= 4;
-	ec = _coco_read(path, &module[4], &size);
-	nameoffset = int2(&module[4]);
-	memcpy(name, &module[nameoffset], OS9Strlen(&module[nameoffset]));
-	OS9StringToCString((u_char *) name);
-	printf("Busting module %s...\n", name);
-
-	fstat.perms = FAP_READ | FAP_WRITE;
-	ec = _coco_create(&path2, name, FAM_WRITE, &fstat);
-
-	if (ec != 0)
-	{
-		printf("Error creating file %s\n", name);
-		return (1);
-	}
-
-	size += 4;
-	_coco_write(path2, module, &size);
-	_coco_close(path2);
-
-	free(module);
-
-	return 0;
-}
 
 static int do_modbust(char **argv, char *filename)
 {
 	error_code ec = 0;
-	char buffer[256];
 	coco_path_id path;
+	u_int file_size, offset = 0;
 
 	ec = _coco_open(&path, filename, FAM_READ);
-
 	if (ec != 0)
 	{
+		fprintf(stderr, "%s: error %d opening file %s\n", argv[0], ec, filename);
 		return ec;
 	}
 
-	while (_coco_gs_eof(path) == 0)
+	ec = _coco_gs_size(path, &file_size);
+	if (ec != 0)
 	{
-		u_int size = 2;
+		_coco_close(path);
+		fprintf(stderr, "%s: error %d reading file %s\n", argv[0], ec, filename);
+		return ec;
+	}
 
-		ec = _coco_read(path, buffer, &size);
+	/* Modules are looked for two bytes at a time, as they always were. */
+	while (offset + 2 <= file_size)
+	{
+		u_char id[2];
+		u_int size = 2;
+		u_int module_size = 0;
+		int is_os9, is_osk;
+
+		ec = _coco_read(path, id, &size);
+		if (ec != 0 || size != 2)
+		{
+			fprintf(stderr, "%s: error %d reading file %s\n", argv[0], ec, filename);
+			_coco_close(path);
+			return ec != 0 ? ec : EOS_EOF;
+		}
+
+		is_os9 = id[0] == OS9_ID0 && id[1] == OS9_ID1;
+		is_osk = id[0] == OSK_ID0 && id[1] == OSK_ID1;
+		if (!is_os9 && !is_osk)
+		{
+			offset += 2;
+			continue;
+		}
+
+		ec = bust_module(argv[0], filename, path, id, offset, file_size - offset, is_osk, &module_size);
 		if (ec != 0)
 		{
-			fprintf(stderr, "%s: error reading file %s\n",
-				argv[0], filename);
-
+			_coco_close(path);
 			return ec;
 		}
-
-		if (buffer[0] == (char) OS9_ID0
-		    && buffer[1] == (char) OS9_ID1)
-		{
-			modbust_os9(path);
-		}
-		else if (buffer[0] == (char) OSK_ID0
-			 && buffer[1] == (char) OSK_ID1)
-		{
-			modbust_osk(path);
-		}
+		offset += module_size;
 	}
 
 	_coco_close(path);
-
 
 	return 0;
 }
