@@ -87,7 +87,9 @@ int decbattr(int argc, char *argv[])
 		}
 	}
 
-	/* walk command line for pathnames */
+	/* walk command line for pathnames; p walked the options, so only a
+	   pathname may leave it set */
+	p = NULL;
 	for (i = 1; i < argc; i++)
 	{
 		if (argv[i][0] == '-')

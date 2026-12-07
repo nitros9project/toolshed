@@ -1156,6 +1156,303 @@ void test_decb_command_copy_preserves_error()
 	remove("bugcopy.bin");
 }
 
+static void write_native_raw(const char *pathname, const unsigned char *bytes, size_t size)
+{
+	FILE *fp = fopen(pathname, "wb");
+	size_t written;
+
+	ASSERT("the file can be made", fp != NULL);
+	written = fwrite(bytes, 1, size, fp);
+	fclose(fp);
+	ASSERT_EQUALS(size, written);
+}
+
+static size_t read_native_raw(const char *pathname, unsigned char *bytes, size_t capacity)
+{
+	FILE *fp = fopen(pathname, "rb");
+	size_t count;
+
+	if (fp == NULL)
+	{
+		return 0;
+	}
+	count = fread(bytes, 1, capacity, fp);
+	fclose(fp);
+
+	return count;
+}
+
+#define BINBUST_IN		"test_binbust_in.bin"
+#define BINBUST_OUT		"test_binbust_out.bin"
+#define BINBUST_COMMAND		"../decb/decb binbust " BINBUST_IN " " BINBUST_OUT
+
+/* Run binbust on bytes, leaving its output file in result. */
+static int binbust_bytes(const unsigned char *bytes, size_t size, unsigned char *result, size_t capacity, size_t *count)
+{
+	int status;
+
+	remove(BINBUST_OUT);
+	write_native_raw(BINBUST_IN, bytes, size);
+	status = run_command_timed(BINBUST_COMMAND, 10, dir_output, sizeof(dir_output));
+	*count = read_native_raw(BINBUST_OUT, result, capacity);
+	remove(BINBUST_IN);
+	remove(BINBUST_OUT);
+
+	return status;
+}
+
+/* binbust keeps the data of each block and drops the ambles around it,
+   empty blocks included. */
+void test_decb_command_binbust()
+{
+	const unsigned char program[] = {
+		0x00, 0x00, 0x03, 0x40, 0x00, 'A', 'B', 'C',
+		0x00, 0x00, 0x00, 0x50, 0x00,
+		0x00, 0x00, 0x02, 0x60, 0x00, 'D', 'E',
+		0xff, 0x00, 0x00, 0x40, 0x00
+	};
+	unsigned char result[64];
+	size_t count;
+	int status;
+
+	status = binbust_bytes(program, sizeof(program), result, sizeof(result), &count);
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(5, count);
+	ASSERT_MEM_EQUALS("ABCDE", result, 5);
+	ASSERT_STRING_EQUALS("", dir_output);
+
+	/* It also writes into a disk image. */
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, _decb_dskini(DECB_DIR_IMAGE, 35, NULL, 1, 256, 0));
+	write_native_raw(BINBUST_IN, program, sizeof(program));
+	status = run_command_timed("../decb/decb binbust " BINBUST_IN " " DECB_DIR_IMAGE ",BUST.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../decb/decb copy " DECB_DIR_IMAGE ",BUST.BIN " BINBUST_OUT, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	count = read_native_raw(BINBUST_OUT, result, sizeof(result));
+	ASSERT_EQUALS(5, count);
+	ASSERT_MEM_EQUALS("ABCDE", result, 5);
+	remove(BINBUST_IN);
+	remove(BINBUST_OUT);
+	remove(DECB_DIR_IMAGE);
+}
+
+/* binbust warns about an end record with a length, and fails on an unknown
+   block type or a file cut short, keeping the data it got before. */
+void test_decb_command_binbust_errors()
+{
+	const unsigned char long_end[] = {
+		0x00, 0x00, 0x01, 0x40, 0x00, 'Z',
+		0xff, 0x00, 0x05, 0x40, 0x00
+	};
+	const unsigned char unknown_type[] = {
+		0x00, 0x00, 0x01, 0x40, 0x00, 'Z',
+		0x55, 0x00, 0x00, 0x00, 0x00
+	};
+	const unsigned char no_end[] = {
+		0x00, 0x00, 0x01, 0x40, 0x00, 'Z'
+	};
+	const unsigned char short_header[] = {
+		0x00, 0x00, 0x01, 0x40, 0x00, 'Z',
+		0xff, 0x00
+	};
+	const unsigned char short_block[] = {
+		0x00, 0x00, 0x01, 0x40, 0x00, 'Z',
+		0x00, 0x00, 0x04, 0x40, 0x01, 'Y'
+	};
+	unsigned char result[64];
+	size_t count;
+	int status;
+
+	status = binbust_bytes(long_end, sizeof(long_end), result, sizeof(result), &count);
+	ASSERT_EQUALS(0, status);
+	ASSERT("it warns about the end record", strstr(dir_output, "Malformed end record") != NULL);
+	ASSERT_EQUALS(1, count);
+	ASSERT_EQUALS('Z', result[0]);
+
+	status = binbust_bytes(unknown_type, sizeof(unknown_type), result, sizeof(result), &count);
+	ASSERT_EQUALS(EOS_IC, status);
+	ASSERT("it names the block type", strstr(dir_output, "Unknown block type $55") != NULL);
+	ASSERT_EQUALS(1, count);
+
+	status = binbust_bytes(no_end, sizeof(no_end), result, sizeof(result), &count);
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("it reports the missing end", strstr(dir_output, "Unexpected EOF") != NULL);
+	ASSERT_EQUALS(1, count);
+
+	status = binbust_bytes(short_header, sizeof(short_header), result, sizeof(result), &count);
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("it reports the cut header", strstr(dir_output, "Unexpected EOF") != NULL);
+	ASSERT_EQUALS(1, count);
+
+	status = binbust_bytes(short_block, sizeof(short_block), result, sizeof(result), &count);
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("it reports the cut block", strstr(dir_output, "Unexpected EOF in data block") != NULL);
+	ASSERT_EQUALS(1, count);
+}
+
+/* binbust refuses options it doesn't know, a missing input, and shows its
+   help for the wrong number of names. */
+void test_decb_command_binbust_arguments()
+{
+	int status;
+
+	remove(BINBUST_IN);
+	remove(BINBUST_OUT);
+	status = run_command_timed("../decb/decb binbust -x " BINBUST_IN " " BINBUST_OUT, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	status = run_command_timed("../decb/decb binbust " BINBUST_IN, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("it shows its help", strstr(dir_output, "Syntax: binbust") != NULL);
+	status = run_command_timed(BINBUST_COMMAND, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT("it names the missing input", strstr(dir_output, "opening '" BINBUST_IN "'") != NULL);
+	ASSERT("no output is made", read_native_raw(BINBUST_OUT, (unsigned char *) dir_output, 1) == 0);
+}
+
+/* list -s writes a binary's blocks as S1 records of at most 32 bytes, then
+   its exec address as an S9 record. */
+void test_decb_command_list_srec()
+{
+	unsigned char program[5 + 33 + 5];
+	int i;
+	int status;
+
+	program[0] = 0x00;
+	program[1] = 0x00;
+	program[2] = 33;
+	program[3] = 0x40;
+	program[4] = 0x00;
+	for (i = 0; i < 33; i++)
+	{
+		program[5 + i] = i;
+	}
+	program[38] = 0xff;
+	program[39] = 0x00;
+	program[40] = 0x00;
+	program[41] = 0x40;
+	program[42] = 0x05;
+
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, _decb_dskini(DECB_DIR_IMAGE, 35, NULL, 1, 256, 0));
+	write_native_raw(DECB_DIR_NATIVE, program, sizeof(program));
+	ASSERT_EC(0, system("../decb/decb copy -2b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",PROG.BIN > /dev/null 2>&1"));
+	status = run_command_timed("../decb/decb list -s " DECB_DIR_IMAGE ",PROG.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS("S1234000000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1FAC\n"
+			  "S1044020207B\n"
+			  "S9034005B7\n", dir_output);
+	remove(DECB_DIR_IMAGE);
+	remove(DECB_DIR_NATIVE);
+}
+
+/* list -t shows a tokenized program as text, and fails on one whose length
+   is longer than the file. */
+void test_decb_command_list_tokens()
+{
+	const char program[] = "10 PRINT \"TEST\"\n20 GOTO 10\n";
+	const unsigned char too_long[] = {0xff, 0x10, 0x00, 0x00, 0x00};
+	int status;
+
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, _decb_dskini(DECB_DIR_IMAGE, 35, NULL, 1, 256, 0));
+	write_native_raw(DECB_DIR_NATIVE, (const unsigned char *) program, sizeof(program) - 1);
+	ASSERT_EC(0, system("../decb/decb copy -t " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",PROG.BAS > /dev/null 2>&1"));
+
+	/* Without -t the tokens come out as they are. */
+	status = run_command_timed("../decb/decb list " DECB_DIR_IMAGE ",PROG.BAS", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the tokens are not text", strstr(dir_output, "PRINT") == NULL);
+
+	status = run_command_timed("../decb/decb list -t " DECB_DIR_IMAGE ",PROG.BAS", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS(program, dir_output);
+
+	write_native_raw(DECB_DIR_NATIVE, too_long, sizeof(too_long));
+	ASSERT_EC(0, system("../decb/decb copy -0b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",BAD.BAS > /dev/null 2>&1"));
+	status = run_command_timed("../decb/decb list -t " DECB_DIR_IMAGE ",BAD.BAS", 10, dir_output, sizeof(dir_output));
+	/* EOS_SN is 257, and an exit status keeps only its low byte. */
+	ASSERT_EQUALS(EOS_SN & 0xff, status);
+
+	status = run_command_timed("../decb/decb list -z " DECB_DIR_IMAGE ",PROG.BAS", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	remove(DECB_DIR_IMAGE);
+	remove(DECB_DIR_NATIVE);
+}
+
+/* attr sets the file and data types it is given, keeps the others, and
+   shows what the entry holds afterwards. */
+void test_decb_command_attr_sets()
+{
+	struct
+	{
+		const char *options;
+		int file_type;
+		int data_type;
+		const char *shown;
+	} cases[] = {
+		{"-0", 0, 0, "File type:  BASIC program (0)\nData type:  Binary (0)\n\n"},
+		{"-1a", 1, 255, "File type:  BASIC data file (1)\nData type:  ASCII (255)\n\n"},
+		{"-2 -b", 2, 0, "File type:  Machine-language program (2)\nData type:  Binary (0)\n\n"},
+		{"-3", 3, 0, "File type:  Text editor file (3)\nData type:  Binary (0)\n\n"},
+		{"-a", 3, 255, "File type:  Text editor file (3)\nData type:  ASCII (255)\n\n"},
+		{"-b2", 2, 0, "File type:  Machine-language program (2)\nData type:  Binary (0)\n\n"},
+	};
+	decb_path_id path;
+	decb_file_stat statbuf;
+	char command[256];
+	size_t i;
+	int status;
+	int length;
+
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, _decb_dskini(DECB_DIR_IMAGE, 35, NULL, 1, 256, 0));
+	ASSERT_EC(0, _decb_create(&path, DECB_DIR_IMAGE ",KEEP.BIN", FAM_WRITE, 2, 0));
+	ASSERT_EC(0, _decb_close(path));
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+	{
+		length = snprintf(command, sizeof(command), "../decb/decb attr %s " DECB_DIR_IMAGE ",KEEP.BIN", cases[i].options);
+		ASSERT("the command fits", length > 0 && length < (int) sizeof(command));
+		status = run_command_timed(command, 10, dir_output, sizeof(dir_output));
+		ASSERT_EQUALS(0, status);
+		ASSERT_STRING_EQUALS(cases[i].shown, dir_output);
+		ASSERT_EC(0, _decb_gs_fd_pathlist(DECB_DIR_IMAGE ",KEEP.BIN", &statbuf));
+		ASSERT_EQUALS(cases[i].file_type, statbuf.file_type);
+		ASSERT_EQUALS(cases[i].data_type, statbuf.data_type);
+	}
+
+	/* Without options it only shows them. */
+	status = run_command_timed("../decb/decb attr " DECB_DIR_IMAGE ",KEEP.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS(cases[5].shown, dir_output);
+
+	/* Types Disk BASIC doesn't define are shown as unknown. */
+	ASSERT_EC(0, _decb_open(&path, DECB_DIR_IMAGE ",KEEP.BIN", FAM_WRITE));
+	ASSERT_EC(0, _decb_gs_fd(path, &statbuf));
+	statbuf.file_type = 7;
+	statbuf.data_type = 1;
+	ASSERT_EC(0, _decb_ss_fd(path, &statbuf));
+	ASSERT_EC(0, _decb_close(path));
+	status = run_command_timed("../decb/decb attr " DECB_DIR_IMAGE ",KEEP.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS("File type:  ??? (7)\nData type:  ??? (1)\n\n", dir_output);
+	remove(DECB_DIR_IMAGE);
+}
+
+/* attr given only options shows its help instead of doing nothing, and
+   refuses an option it doesn't know. */
+void test_decb_command_attr_options_only()
+{
+	int status;
+
+	status = run_command_timed("../decb/decb attr -a", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("it shows its help", strstr(dir_output, "Syntax: attr") != NULL);
+	status = run_command_timed("../decb/decb attr -z " DECB_DIR_IMAGE ",KEEP.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+}
+
 int main()
 {
 	remove("test.dsk");
@@ -1187,5 +1484,12 @@ int main()
 	RUN(test_decb_command_attr_write_protected);
 	RUN(test_decb_command_fstat_errors);
 	RUN(test_decb_command_copy_preserves_error);
+	RUN(test_decb_command_binbust);
+	RUN(test_decb_command_binbust_errors);
+	RUN(test_decb_command_binbust_arguments);
+	RUN(test_decb_command_list_srec);
+	RUN(test_decb_command_list_tokens);
+	RUN(test_decb_command_attr_sets);
+	RUN(test_decb_command_attr_options_only);
 	return TEST_REPORT();
 }
