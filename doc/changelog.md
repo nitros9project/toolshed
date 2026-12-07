@@ -20,6 +20,7 @@
 * **Cassette files added to a CAS image**: A file written after another on a CAS or C10 image now starts on a byte of its own. It used to start on the last bit of the image, so it and every file after it were one bit out of step with the image's bytes, which tools that read CAS images a byte at a time can't follow.
 * **`cecb copy` to a name already on the tape**: Copying to `tape,NAME` when NAME was already there took it for a directory and added the source's name to it, so `copy text tape.cas,TXT` a second time wrote a file called `TXTtext`. `_cecb_open` now refuses to open a file as a directory, as `_decb_open` does.
 * **`cecb` exit status**: An unknown command now exits with 1 instead of 0, and an error code past 255 or below 0, such as copy's -1, exits with 1 rather than with only its low 8 bits.
+* **Truncating host files on Windows**: `_native_truncate` did nothing on Windows, so `cecb bulkerase` left the old contents of an existing image there. It now changes the file's size with `_chsize_s`.
 * **`os9` exit status**: An error code past 255, such as padrom's 258, now exits with 1. It used to keep only its low 8 bits, so 258 exited as 2, and a code of 256 or 1024 would have exited as 0.
 
 ## [v2.7.0] - 2026-11-19
