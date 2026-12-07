@@ -17,6 +17,9 @@
 * **`os9 id`**: An image name too long for its buffer no longer overflows it, a sector 0 that can't be read is reported instead of shown as garbage, and a disk name that fills all 32 bytes is no longer shown with the bytes after it. An error opening an image is reported once.
 * **`cecb bulkerase`**: Names ending in `.cas` or `.c10` now make an empty CAS image, as the help says and the library does; they used to be skipped as not WAV files. An image that can't be made is now an error, and a `-b` other than 8, 16, 24 or 32, a `-s` of 0 or less, or a negative `-l` is refused instead of making a broken WAV file.
 * **`cecb fstat`**: A file that can't be opened makes fstat fail wherever it is on the command line; only the last file used to count. A path whose type can't be read is now closed.
+* **Cassette files added to a CAS image**: A file written after another on a CAS or C10 image now starts on a byte of its own. It used to start on the last bit of the image, so it and every file after it were one bit out of step with the image's bytes, which tools that read CAS images a byte at a time can't follow.
+* **`cecb copy` to a name already on the tape**: Copying to `tape,NAME` when NAME was already there took it for a directory and added the source's name to it, so `copy text tape.cas,TXT` a second time wrote a file called `TXTtext`. `_cecb_open` now refuses to open a file as a directory, as `_decb_open` does.
+* **`cecb` exit status**: An unknown command now exits with 1 instead of 0, and an error code past 255 or below 0, such as copy's -1, exits with 1 rather than with only its low 8 bits.
 * **`os9` exit status**: An error code past 255, such as padrom's 258, now exits with 1. It used to keep only its low 8 bits, so 258 exited as 2, and a code of 256 or 1024 would have exited as 0.
 
 ## [v2.7.0] - 2026-11-19

@@ -645,13 +645,11 @@ void test_cecb_command_fstat()
 			      "  Gap type             : Yes ($ff)\n") != NULL);
 	ASSERT("a host file", strstr(output, "Not cassette type file.\n") != NULL);
 
-	/* A file type, data type and gap flag Color BASIC doesn't write. Only
-	   the first file on a CAS tape is sure to start on a byte boundary. */
-	remove("cecb_fstat_odd.cas");
-	ASSERT_EQUALS(0, _cecb_bulkerase("cecb_fstat_odd.cas", 0, 0, 0));
-	status = system("../cecb/cecb copy -1bg cecb_fstat_text cecb_fstat_odd.cas,ODD > /dev/null 2>&1");
+	/* A file type, data type and gap flag Color BASIC doesn't write,
+	   on the third file of the tape. */
+	status = system("../cecb/cecb copy -1bg cecb_fstat_text cecb_fstat.cas,ODD > /dev/null 2>&1");
 	ASSERT_EQUALS(0, status);
-	size = read_test_file("cecb_fstat_odd.cas", image, sizeof(image));
+	size = read_test_file("cecb_fstat.cas", image, sizeof(image));
 	ASSERT("the tape fits", size > 0 && size < sizeof(image));
 	header = find_cas_header(image, size, "ODD     ");
 	ASSERT("the ODD namefile block", header >= 0);
@@ -664,9 +662,9 @@ void test_cecb_command_fstat()
 		sum += image[header + i];
 	}
 	image[header + 15] = sum;
-	ASSERT("write the tape back", write_test_file("cecb_fstat_odd.cas", image, size));
+	ASSERT("write the tape back", write_test_file("cecb_fstat.cas", image, size));
 
-	status = run_command_timed("../cecb/cecb fstat cecb_fstat_odd.cas,ODD", 20, output, sizeof(output));
+	status = run_command_timed("../cecb/cecb fstat cecb_fstat.cas,ODD", 20, output, sizeof(output));
 	ASSERT_EQUALS(0, status);
 	ASSERT("unknown values are shown in hex",
 	       strstr(output, "  File type            : $7\n"
@@ -684,7 +682,6 @@ void test_cecb_command_fstat()
 	ASSERT("a missing last file fails", status > 0);
 
 	remove("cecb_fstat.cas");
-	remove("cecb_fstat_odd.cas");
 	remove("cecb_fstat_ml");
 	remove("cecb_fstat_text");
 }
@@ -717,6 +714,19 @@ void test_cecb_command_dumpblock()
 	ASSERT("its contents", strstr(output, "00000000  580d ") != NULL);
 	ASSERT("the end of file block",
 	       strstr(output, "Block: Type=0xff, Len=0, CKSUM=0xff, End Byte=595, End Bit=0\n") != NULL);
+
+	/* A second file starts on a byte of its own, so each of its blocks
+	   ends where the first file's do, one file further on: 607 bytes,
+	   with the trailing silence. */
+	status = system("../cecb/cecb copy -3ag cecb_db_text cecb_db.cas,TXT > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../cecb/cecb dumpblock -t cecb_db.cas", 20, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the second namefile block",
+	       strstr(output, "Block: Type=0x00, Len=15, CKSUM=0xb0, End Byte=767, End Bit=0\n") != NULL);
+	ASSERT("the second end of file block",
+	       strstr(output, "Block: Type=0xff, Len=0, CKSUM=0xff, End Byte=1202, End Bit=0\n") != NULL);
+	ASSERT("no block ends part way through a byte", strstr(output, "End Bit=128") == NULL);
 
 	/* Change the data, not the checksum. */
 	size = read_test_file("cecb_db.cas", image, sizeof(image));
@@ -763,6 +773,61 @@ void test_cecb_command_dumpblock()
 	remove("cecb_db_text");
 }
 
+/* Copying to a name already on the tape adds a second file of that
+   name; it used to take the first for a directory and name the second
+   by adding the source's name to it. */
+void test_cecb_command_copy_same_name()
+{
+	static char output[4096];
+	char *first;
+	int status;
+
+	remove("cecb_same.cas");
+	ASSERT("make the text", write_test_file("cecb_same_text", "X\r", 2));
+	ASSERT_EQUALS(0, _cecb_bulkerase("cecb_same.cas", 0, 0, 0));
+	status = system("../cecb/cecb copy -3ag cecb_same_text cecb_same.cas,TXT > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+	status = system("../cecb/cecb copy -3ag cecb_same_text cecb_same.cas,TXT > /dev/null 2>&1");
+	ASSERT_EQUALS(0, status);
+
+	status = run_command_timed("../cecb/cecb dir cecb_same.cas", 20, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	first = strstr(output, "  TXT      3 ($03) A ($ff)\n");
+	ASSERT("the first file", first != NULL);
+	ASSERT("the second file", strstr(first + 1, "  TXT      3 ($03) A ($ff)\n") != NULL);
+	ASSERT("no name made from the source", strstr(output, "TXTcecb_") == NULL);
+
+	remove("cecb_same.cas");
+	remove("cecb_same_text");
+}
+
+/* cecb fails for a command it doesn't have, and an error code that an
+   exit status can't hold, such as copy's -1, still exits with 1. */
+void test_cecb_command_exit_status()
+{
+	static char output[4096];
+	const unsigned char program[] = {0x00, 0x00, 0x01, 0x0e, 0x00, 0x41,
+					 0x00, 0x00, 0x01, 0x0f, 0x00, 0x42,
+					 0xff, 0x00, 0x00, 0x0e, 0x00};
+	int status;
+
+	status = run_command_timed("../cecb/cecb nosuchcommand", 20, output, sizeof(output));
+	ASSERT_EQUALS(1, status);
+	ASSERT("the command is named", strstr(output, "cecb: unknown command 'nosuchcommand'") != NULL);
+
+	/* Two segments into a machine language file fails with -1. */
+	remove("cecb_exit.cas");
+	ASSERT("make the program", write_test_file("cecb_exit_ml", program, sizeof(program)));
+	ASSERT_EQUALS(0, _cecb_bulkerase("cecb_exit.cas", 0, 0, 0));
+	status = run_command_timed("../cecb/cecb copy -2bn cecb_exit_ml cecb_exit.cas,ML", 20,
+				   output, sizeof(output));
+	ASSERT_EQUALS(1, status);
+	ASSERT("the error", strstr(output, "Error: -1") != NULL);
+
+	remove("cecb_exit.cas");
+	remove("cecb_exit_ml");
+}
+
 int main()
 {
 	RUN(test_cecb_command_copy_basic_data);
@@ -777,6 +842,8 @@ int main()
 	RUN(test_cecb_command_bulkerase);
 	RUN(test_cecb_command_fstat);
 	RUN(test_cecb_command_dumpblock);
+	RUN(test_cecb_command_copy_same_name);
+	RUN(test_cecb_command_exit_status);
 
 	return TEST_REPORT();
 }
