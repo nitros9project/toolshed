@@ -4,6 +4,8 @@
  * $Id$
  ********************************************************************/
 #include <util.h>
+#include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -14,6 +16,7 @@
 
 
 static int do_fstat(char **argv, char *p);
+static void print_loadm(decb_path_id path, u_int size);
 
 /* Help message */
 static char const *const helpMessage[] = {
@@ -209,6 +212,11 @@ static int do_fstat(char **argv, char *p)
 			int2(path->dir_entry.last_sector_size);
 
 		printf("[%d:%d] ", curr_granule, remaining_bytes);
+
+		if (dentry.file_type == 2 && dentry.ascii_flag == 0)
+		{
+			print_loadm(path, size);
+		}
 	}
 
 
@@ -216,4 +224,182 @@ static int do_fstat(char **argv, char *p)
 		error_code close_ec = _decb_close(path);
 		return ec != 0 ? ec : close_ec;
 	}
+}
+
+
+#define LOADM_HEADER	5
+/* The first byte of a symbol entry, as EDTASM keeps it in memory. */
+#define SYMBOL_LENGTH		0x07	/* the name's length, 1 to 6 */
+#define SYMBOL_MACRO		0x08	/* a macro's name */
+#define SYMBOL_FORWARD		0x10	/* used before it was defined */
+#define SYMBOL_REDEFINABLE	0x20	/* may be given a new value, as NARG is */
+#define SYMBOL_MULTIPLE		0x40	/* defined twice with different values */
+#define SYMBOL_DEFINED		0x80
+
+static u_int be16(const u_char *p)
+{
+	return ((u_int)p[0] << 8) | p[1];
+}
+
+
+/* Print the extra bytes after the postamble as the symbol table EDTASM's /WS
+   switch appends, if they are one.  EDTASM writes it as a block of type $01
+   with the number of bytes after its header and an address of $0000, and the
+   bytes are its symbol table as it has it in memory: each symbol as a byte of
+   flags and the name's length, the name and its value, newest first, and a
+   zero byte to end it.  Anything else, a name that isn't printable or a
+   length that disagrees included, is only counted. */
+static void print_symbol_table(const u_char *data, u_int count)
+{
+	u_int offset = LOADM_HEADER;
+	int symbols = 0;
+
+	if (count < LOADM_HEADER + 1 || data[0] != 0x01)
+	{
+		printf("\n  Extra bytes        : %u", count);
+		return;
+	}
+
+	/* First check the whole table, so nothing is printed for one that isn't. */
+	while (offset < count && data[offset] != 0)
+	{
+		u_int length = data[offset] & SYMBOL_LENGTH;
+		u_int i;
+
+		if (length == 0 || offset + 1 + length + 2 > count)
+		{
+			printf("\n  Extra bytes        : %u", count);
+			return;
+		}
+		for (i = 0; i < length; i++)
+		{
+			if (!isprint(data[offset + 1 + i]))
+			{
+				printf("\n  Extra bytes        : %u", count);
+				return;
+			}
+		}
+		offset += 1 + length + 2;
+		symbols++;
+	}
+	if (offset >= count || be16(&data[1]) != offset + 1 - LOADM_HEADER)
+	{
+		printf("\n  Extra bytes        : %u", count);
+		return;
+	}
+
+	printf("\n  Symbol table       : %d symbol%s", symbols, symbols == 1 ? "" : "s");
+	offset = LOADM_HEADER;
+	while (data[offset] != 0)
+	{
+		u_char flags = data[offset];
+		int length = flags & SYMBOL_LENGTH;
+		u_int value = be16(&data[offset + 1 + length]);
+
+		printf("\n    %-6.*s $%04X (%u)", length, (const char *)&data[offset + 1], value, value);
+		/* A forward reference is usual, and doesn't change what the value is. */
+		if (flags & SYMBOL_MACRO)
+		{
+			printf(" macro");
+		}
+		if ((flags & SYMBOL_DEFINED) == 0)
+		{
+			printf(" undefined");
+		}
+		if (flags & SYMBOL_MULTIPLE)
+		{
+			printf(" multiply defined");
+		}
+		if (flags & SYMBOL_REDEFINABLE)
+		{
+			printf(" redefinable");
+		}
+		offset += 1 + length + 2;
+	}
+	offset++;
+	if (offset < count)
+	{
+		printf("\n  Extra bytes        : %u", count - offset);
+	}
+}
+
+
+/* Print the blocks of a LOADM file, its exec address and what follows it.
+   Each line starts with its newline, as the FAT chain line has none. */
+static void print_loadm(decb_path_id path, u_int size)
+{
+	u_char *data;
+	u_int count = size;
+	u_int offset = 0;
+	int blocks = 0;
+
+	if (size == 0)
+	{
+		return;
+	}
+
+	data = malloc(size);
+	if (data == NULL)
+	{
+		return;
+	}
+
+	if (_decb_seek(path, 0, SEEK_SET) != 0 || _decb_read(path, data, &count) != 0 || count != size)
+	{
+		printf("\n  LOADM blocks       : Unreadable");
+		free(data);
+		return;
+	}
+
+	if (data[0] != 0x00)
+	{
+		printf("\n  LOADM blocks       : None");
+		free(data);
+		return;
+	}
+
+	printf("\n  LOADM blocks       :");
+	for (;;)
+	{
+		u_int length, address;
+
+		if (offset + LOADM_HEADER > count)
+		{
+			printf("\n  Truncated at       : $%04X (%u)", offset, offset);
+			break;
+		}
+
+		length = be16(&data[offset + 1]);
+		address = be16(&data[offset + 3]);
+
+		if (data[offset] == 0x00)
+		{
+			blocks++;
+			printf("\n    Block %-3d        : start $%04X (%u), length $%04X (%u)",
+			       blocks, address, address, length, length);
+			if (offset + LOADM_HEADER + length > count)
+			{
+				printf("\n  Truncated at       : $%04X (%u)", offset, offset);
+				break;
+			}
+			offset += LOADM_HEADER + length;
+		}
+		else if (data[offset] == 0xFF)
+		{
+			printf("\n  Exec address       : $%04X (%u)", address, address);
+			offset += LOADM_HEADER;
+			if (offset < count)
+			{
+				print_symbol_table(&data[offset], count - offset);
+			}
+			break;
+		}
+		else
+		{
+			printf("\n  Unknown block type : $%02X at $%04X (%u)", data[offset], offset, offset);
+			break;
+		}
+	}
+
+	free(data);
 }
