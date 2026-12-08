@@ -228,7 +228,13 @@ static int do_fstat(char **argv, char *p)
 
 
 #define LOADM_HEADER	5
-#define SYMBOL_LENGTH	0x0F
+/* The first byte of a symbol entry, as EDTASM keeps it in memory. */
+#define SYMBOL_LENGTH		0x07	/* the name's length, 1 to 6 */
+#define SYMBOL_MACRO		0x08	/* a macro's name */
+#define SYMBOL_FORWARD		0x10	/* used before it was defined */
+#define SYMBOL_REDEFINABLE	0x20	/* may be given a new value, as NARG is */
+#define SYMBOL_MULTIPLE		0x40	/* defined twice with different values */
+#define SYMBOL_DEFINED		0x80
 
 static u_int be16(const u_char *p)
 {
@@ -237,12 +243,12 @@ static u_int be16(const u_char *p)
 
 
 /* Print the extra bytes after the postamble as the symbol table EDTASM's /WS
-   switch appends, if they are one.  The table is a 5 byte header ($01, the
-   number of bytes after the header, and $0000), then each symbol as a byte
-   with the high bit set and the name's length in the low four bits, the name
-   and its value, and a zero byte to end it.  EDTASM also sets $10 in that
-   byte for a symbol used before it is defined.  Anything else, a name that
-   isn't printable or a length that disagrees included, is only counted. */
+   switch appends, if they are one.  EDTASM writes it as a block of type $01
+   with the number of bytes after its header and an address of $0000, and the
+   bytes are its symbol table as it has it in memory: each symbol as a byte of
+   flags and the name's length, the name and its value, newest first, and a
+   zero byte to end it.  Anything else, a name that isn't printable or a
+   length that disagrees included, is only counted. */
 static void print_symbol_table(const u_char *data, u_int count)
 {
 	u_int offset = LOADM_HEADER;
@@ -260,7 +266,7 @@ static void print_symbol_table(const u_char *data, u_int count)
 		u_int length = data[offset] & SYMBOL_LENGTH;
 		u_int i;
 
-		if ((data[offset] & 0x80) == 0 || length == 0 || offset + 1 + length + 2 > count)
+		if (length == 0 || offset + 1 + length + 2 > count)
 		{
 			printf("\n  Extra bytes        : %u", count);
 			return;
@@ -286,10 +292,28 @@ static void print_symbol_table(const u_char *data, u_int count)
 	offset = LOADM_HEADER;
 	while (data[offset] != 0)
 	{
-		int length = data[offset] & SYMBOL_LENGTH;
+		u_char flags = data[offset];
+		int length = flags & SYMBOL_LENGTH;
 		u_int value = be16(&data[offset + 1 + length]);
 
 		printf("\n    %-6.*s $%04X (%u)", length, (const char *)&data[offset + 1], value, value);
+		/* A forward reference is usual, and doesn't change what the value is. */
+		if (flags & SYMBOL_MACRO)
+		{
+			printf(" macro");
+		}
+		if ((flags & SYMBOL_DEFINED) == 0)
+		{
+			printf(" undefined");
+		}
+		if (flags & SYMBOL_MULTIPLE)
+		{
+			printf(" multiply defined");
+		}
+		if (flags & SYMBOL_REDEFINABLE)
+		{
+			printf(" redefinable");
+		}
 		offset += 1 + length + 2;
 	}
 	offset++;

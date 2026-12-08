@@ -1207,8 +1207,6 @@ static void fstat_loadm(const unsigned char *bytes, u_int size, int ascii, int *
 	"    Block 1          : start $0E00 (3584), length $0007 (7)\n" \
 	"    Block 2          : start $0F00 (3840), length $0002 (2)\n" \
 	"  Exec address       : $0E00 (3584)\n"
-/* EDTASM's /WS symbol table: DONE = 4, used before it is defined, START =
-   $0E00, and the zero that ends it. */
 /* The table EDTASM wrote, assembling a program with /WS in MAME. */
 #define SQUARES_SYMBOLS \
 	0x01, 0x00, 0x8F, 0x00, 0x00, 0x96, 0x48, 0x45, 0x58, 0x54, 0x41, 0x42, \
@@ -1225,6 +1223,8 @@ static void fstat_loadm(const unsigned char *bytes, u_int size, int ascii, int *
 	0x52, 0x4F, 0x55, 0x54, 0xA0, 0x02, 0x86, 0x50, 0x4F, 0x4C, 0x43, 0x41, \
 	0x54, 0xA0, 0x00, 0x00 \
 
+/* EDTASM's /WS symbol table: DONE = 4, used before it is defined, START =
+   $0E00, and the zero that ends it. */
 #define EDTASM_SYMBOLS \
 	0x01, 0x00, 0x10, 0x00, 0x00, \
 	0x94, 'D', 'O', 'N', 'E', 0x00, 0x04, \
@@ -1239,7 +1239,14 @@ void test_decb_command_fstat_loadm()
 	static const unsigned char symbols_extra[] = { LOADM_BLOCKS, EDTASM_SYMBOLS, 0x1A, 0x1A, 0x1A };
 	static const unsigned char unprintable[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 0x01, 'N', 'E', 0x00, 0x04, 0x00 };
 	static const unsigned char unended[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04 };
-	static const unsigned char no_high_bit[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x04, 'D', 'O', 'N', 'E', 0x00, 0x04, 0x00 };
+	/* A macro, NARG, a symbol used but never defined and one defined twice. */
+	static const unsigned char flagged[] = { LOADM_BLOCKS, 0x01, 0x00, 0x1C, 0x00, 0x00,
+		0x8C, 'S', 'H', 'O', 'W', 0x12, 0x34,
+		0xA4, 'N', 'A', 'R', 'G', 0x00, 0x02,
+		0x14, 'G', 'O', 'N', 'E', 0x00, 0x00,
+		0xC3, 'T', 'W', 'O', 0x00, 0x02,
+		0x00 };
+	static const unsigned char no_length[] = { LOADM_BLOCKS, 0x01, 0x00, 0x02, 0x00, 0x00, 0x80, 0x00 };
 	static const unsigned char wrong_length[] = { LOADM_BLOCKS, 0x01, 0x00, 0x09, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04, 0x00 };
 	static const unsigned char squares[] = { LOADM_BLOCKS, SQUARES_SYMBOLS };
 	static const unsigned char other_header[] = { LOADM_BLOCKS, 0x02, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04, 0x00 };
@@ -1273,9 +1280,16 @@ void test_decb_command_fstat_loadm()
 	fstat_loadm(unended, sizeof(unended), 0, &status);
 	ASSERT_EQUALS(0, status);
 	ASSERT("an unended table is only counted", strstr(dir_output, "  Extra bytes        : 12\n") != NULL);
-	fstat_loadm(no_high_bit, sizeof(no_high_bit), 0, &status);
+	fstat_loadm(flagged, sizeof(flagged), 0, &status);
 	ASSERT_EQUALS(0, status);
-	ASSERT("a length without its high bit is only counted", strstr(dir_output, "  Extra bytes        : 13\n") != NULL);
+	ASSERT("what a symbol is is noted", strstr(dir_output, "  Symbol table       : 4 symbols\n"
+		"    SHOW   $1234 (4660) macro\n"
+		"    NARG   $0002 (2) redefinable\n"
+		"    GONE   $0000 (0) undefined\n"
+		"    TWO    $0002 (2) multiply defined\n") != NULL);
+	fstat_loadm(no_length, sizeof(no_length), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an entry with no name is only counted", strstr(dir_output, "  Extra bytes        : 7\n") != NULL);
 	fstat_loadm(wrong_length, sizeof(wrong_length), 0, &status);
 	ASSERT_EQUALS(0, status);
 	ASSERT("a table its header's length disagrees with is only counted", strstr(dir_output, "  Extra bytes        : 13\n") != NULL);

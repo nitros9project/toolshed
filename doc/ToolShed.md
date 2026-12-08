@@ -1315,7 +1315,7 @@ This command is intended for Disk BASIC disk image files only.
 
 fstat displays detailed information about a file.
 
-For a binary M/L program, fstat also lists the blocks LOADM would load, each with its start address and length in hexadecimal and decimal, and the exec address from its postamble. If the file goes on after the postamble with the symbol table that EDTASM's `/WS` switch writes, fstat lists its symbols and their values. Bytes after the postamble that aren't such a table, or that hold a symbol name with a character that isn't printable, are only counted.
+For a binary M/L program, fstat also lists the blocks LOADM would load, each with its start address and length in hexadecimal and decimal, and the exec address from its postamble. If the file goes on after the postamble with the symbol table that EDTASM's `/WS` switch writes, fstat lists its symbols and their values, newest first as EDTASM keeps them, and notes a macro's name, a symbol that was never defined, one defined twice with different values, and one that may be given a new value, such as `NARG`. Bytes after the postamble that aren't such a table, or that hold a symbol name with a character that isn't printable, are only counted.
 
 #### Example
 	decb fstat DISK.DSK,FILE.DOC
