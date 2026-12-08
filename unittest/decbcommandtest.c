@@ -1182,6 +1182,103 @@ static size_t read_native_raw(const char *pathname, unsigned char *bytes, size_t
 	return count;
 }
 
+/* Put bytes in a file of the image as an M/L program, and fstat it. */
+static void fstat_loadm(const unsigned char *bytes, u_int size, int ascii, int *status)
+{
+	decb_path_id path;
+	u_int written = size;
+
+	remove(DECB_DIR_DMK);
+	ASSERT_EC(0, _decb_dskini_format(DECB_DIR_DMK, DISKIMAGE_DMK, 35, NULL, 1, 256, 0));
+	ASSERT_EC(0, _decb_create(&path, DECB_DIR_DMK ",PROG.BIN", FAM_WRITE, 2, ascii));
+	ASSERT_EC(0, _decb_write(path, (void *)bytes, &written));
+	ASSERT_EQUALS(size, written);
+	ASSERT_EC(0, _decb_close(path));
+	*status = run_command_timed("../decb/decb fstat " DECB_DIR_DMK ",PROG.BIN", 10, dir_output, sizeof(dir_output));
+	remove(DECB_DIR_DMK);
+}
+
+#define LOADM_BLOCKS \
+	0x00, 0x00, 0x07, 0x0E, 0x00, 0x86, 0x01, 0x97, 0x00, 0x7E, 0x0E, 0x00, \
+	0x00, 0x00, 0x02, 0x0F, 0x00, 0x12, 0x34, \
+	0xFF, 0x00, 0x00, 0x0E, 0x00
+#define LOADM_BLOCK_LINES \
+	"  LOADM blocks       :\n" \
+	"    Block 1          : start $0E00 (3584), length $0007 (7)\n" \
+	"    Block 2          : start $0F00 (3840), length $0002 (2)\n" \
+	"  Exec address       : $0E00 (3584)\n"
+/* EDTASM's /WS symbol table: DONE = 4, START = $0E00, and the zero that ends it. */
+#define EDTASM_SYMBOLS \
+	0x01, 0x00, 0x10, 0x00, 0x00, \
+	0x84, 'D', 'O', 'N', 'E', 0x00, 0x04, \
+	0x85, 'S', 'T', 'A', 'R', 'T', 0x0E, 0x00, \
+	0x00
+
+/* fstat lists a LOADM file's blocks, exec address and EDTASM symbols. */
+void test_decb_command_fstat_loadm()
+{
+	static const unsigned char plain[] = { LOADM_BLOCKS };
+	static const unsigned char symbols[] = { LOADM_BLOCKS, EDTASM_SYMBOLS };
+	static const unsigned char symbols_extra[] = { LOADM_BLOCKS, EDTASM_SYMBOLS, 0x1A, 0x1A, 0x1A };
+	static const unsigned char unprintable[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 0x01, 'N', 'E', 0x00, 0x04, 0x00 };
+	static const unsigned char unended[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04 };
+	static const unsigned char no_high_bit[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x04, 'D', 'O', 'N', 'E', 0x00, 0x04, 0x00 };
+	static const unsigned char other_header[] = { LOADM_BLOCKS, 0x02, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04, 0x00 };
+	static const unsigned char truncated[] = { 0x00, 0x00, 0x10, 0x0E, 0x00, 0x86, 0x01 };
+	static const unsigned char unknown[] = { 0x00, 0x00, 0x01, 0x0E, 0x00, 0x39, 0x55, 0x00, 0x00, 0x00, 0x00 };
+	static const unsigned char not_loadm[] = { 'T', 'E', 'X', 'T' };
+	int status = -1;
+
+	fstat_loadm(plain, sizeof(plain), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("the blocks and exec address are listed", strstr(dir_output, LOADM_BLOCK_LINES) != NULL);
+	ASSERT("nothing follows the postamble", strstr(dir_output, "Extra bytes") == NULL && strstr(dir_output, "Symbol table") == NULL);
+
+	fstat_loadm(symbols, sizeof(symbols), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("the symbols are listed", strstr(dir_output, LOADM_BLOCK_LINES
+		"  Symbol table       : 2 symbols\n"
+		"    DONE   $0004 (4)\n"
+		"    START  $0E00 (3584)\n") != NULL);
+	ASSERT("the table has no extra bytes", strstr(dir_output, "Extra bytes") == NULL);
+
+	fstat_loadm(symbols_extra, sizeof(symbols_extra), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("bytes after the table are counted", strstr(dir_output, "    START  $0E00 (3584)\n  Extra bytes        : 3\n") != NULL);
+
+	fstat_loadm(unprintable, sizeof(unprintable), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an unprintable label is only counted", strstr(dir_output, LOADM_BLOCK_LINES "  Extra bytes        : 13\n") != NULL);
+	ASSERT("and no symbol is listed", strstr(dir_output, "Symbol table") == NULL);
+
+	fstat_loadm(unended, sizeof(unended), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an unended table is only counted", strstr(dir_output, "  Extra bytes        : 12\n") != NULL);
+	fstat_loadm(no_high_bit, sizeof(no_high_bit), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("a length without its high bit is only counted", strstr(dir_output, "  Extra bytes        : 13\n") != NULL);
+	fstat_loadm(other_header, sizeof(other_header), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("another header is only counted", strstr(dir_output, "  Extra bytes        : 13\n") != NULL);
+
+	fstat_loadm(truncated, sizeof(truncated), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("a short block is reported", strstr(dir_output,
+		"    Block 1          : start $0E00 (3584), length $0010 (16)\n"
+		"  Truncated at       : $0000 (0)\n") != NULL);
+	fstat_loadm(unknown, sizeof(unknown), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an unknown block type is reported", strstr(dir_output, "  Unknown block type : $55 at $0006 (6)\n") != NULL);
+	ASSERT("and no exec address", strstr(dir_output, "Exec address") == NULL);
+
+	fstat_loadm(not_loadm, sizeof(not_loadm), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("another M/L file has no blocks", strstr(dir_output, "  LOADM blocks       : None\n") != NULL);
+	fstat_loadm(plain, sizeof(plain), 255, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an ASCII file is not read as LOADM", strstr(dir_output, "LOADM") == NULL);
+}
+
 #define BINBUST_IN		"test_binbust_in.bin"
 #define BINBUST_OUT		"test_binbust_out.bin"
 #define BINBUST_COMMAND		"../decb/decb binbust " BINBUST_IN " " BINBUST_OUT
@@ -1483,6 +1580,7 @@ int main()
 	RUN(test_decb_command_attr_raw_path);
 	RUN(test_decb_command_attr_write_protected);
 	RUN(test_decb_command_fstat_errors);
+	RUN(test_decb_command_fstat_loadm);
 	RUN(test_decb_command_copy_preserves_error);
 	RUN(test_decb_command_binbust);
 	RUN(test_decb_command_binbust_errors);
