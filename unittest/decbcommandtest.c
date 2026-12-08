@@ -1223,6 +1223,26 @@ static void fstat_loadm(const unsigned char *bytes, u_int size, int ascii, int *
 	0x52, 0x4F, 0x55, 0x54, 0xA0, 0x02, 0x86, 0x50, 0x4F, 0x4C, 0x43, 0x41, \
 	0x54, 0xA0, 0x00, 0x00 \
 
+/* EDTASM's table for a program with two macros, each called with its
+   arguments, and COUNT, which SET left undefined. */
+#define MACTEST_SYMBOLS \
+	0x01, 0x00, 0x66, 0x00, 0x00, 0x94, 0x46, 0x4C, 0x41, 0x47, 0x30, 0x39, \
+	0x95, 0x44, 0x30, 0x30, 0x30, 0x31, 0x30, 0x1A, 0x85, 0x4C, 0x30, 0x30, \
+	0x30, 0x31, 0x30, 0x10, 0x94, 0x4D, 0x53, 0x47, 0x32, 0x30, 0x2C, 0x95, \
+	0x44, 0x30, 0x30, 0x30, 0x30, 0x30, 0x0D, 0x85, 0x4C, 0x30, 0x30, 0x30, \
+	0x30, 0x30, 0x03, 0x94, 0x4D, 0x53, 0x47, 0x31, 0x30, 0x20, 0xA4, 0x4E, \
+	0x41, 0x52, 0x47, 0x00, 0x02, 0x85, 0x53, 0x54, 0x41, 0x52, 0x54, 0x30, \
+	0x00, 0x15, 0x43, 0x4F, 0x55, 0x4E, 0x54, 0x00, 0x00, 0x8D, 0x53, 0x54, \
+	0x4F, 0x52, 0x45, 0x4B, 0x4B, 0x8D, 0x50, 0x52, 0x49, 0x4E, 0x54, 0x4A, \
+	0xD7, 0x86, 0x43, 0x48, 0x52, 0x4F, 0x55, 0x54, 0xA0, 0x02, 0x00 \
+
+/* EDTASM's table for a program that uses GONE but never defines it, and
+   defines TWO as 1 and then 2. */
+#define ERRTEST_SYMBOLS \
+	0x01, 0x00, 0x16, 0x00, 0x00, 0xC3, 0x54, 0x57, 0x4F, 0x00, 0x01, 0x14, \
+	0x47, 0x4F, 0x4E, 0x45, 0x00, 0x00, 0x85, 0x53, 0x54, 0x41, 0x52, 0x54, \
+	0x31, 0x00, 0x00 \
+
 /* EDTASM's /WS symbol table: DONE = 4, used before it is defined, START =
    $0E00, and the zero that ends it. */
 #define EDTASM_SYMBOLS \
@@ -1239,13 +1259,8 @@ void test_decb_command_fstat_loadm()
 	static const unsigned char symbols_extra[] = { LOADM_BLOCKS, EDTASM_SYMBOLS, 0x1A, 0x1A, 0x1A };
 	static const unsigned char unprintable[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 0x01, 'N', 'E', 0x00, 0x04, 0x00 };
 	static const unsigned char unended[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04 };
-	/* A macro, NARG, a symbol used but never defined and one defined twice. */
-	static const unsigned char flagged[] = { LOADM_BLOCKS, 0x01, 0x00, 0x1C, 0x00, 0x00,
-		0x8C, 'S', 'H', 'O', 'W', 0x12, 0x34,
-		0xA4, 'N', 'A', 'R', 'G', 0x00, 0x02,
-		0x14, 'G', 'O', 'N', 'E', 0x00, 0x00,
-		0xC3, 'T', 'W', 'O', 0x00, 0x02,
-		0x00 };
+	static const unsigned char mactest[] = { LOADM_BLOCKS, MACTEST_SYMBOLS };
+	static const unsigned char errtest[] = { LOADM_BLOCKS, ERRTEST_SYMBOLS };
 	static const unsigned char no_length[] = { LOADM_BLOCKS, 0x01, 0x00, 0x02, 0x00, 0x00, 0x80, 0x00 };
 	static const unsigned char wrong_length[] = { LOADM_BLOCKS, 0x01, 0x00, 0x09, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04, 0x00 };
 	static const unsigned char squares[] = { LOADM_BLOCKS, SQUARES_SYMBOLS };
@@ -1280,13 +1295,28 @@ void test_decb_command_fstat_loadm()
 	fstat_loadm(unended, sizeof(unended), 0, &status);
 	ASSERT_EQUALS(0, status);
 	ASSERT("an unended table is only counted", strstr(dir_output, "  Extra bytes        : 12\n") != NULL);
-	fstat_loadm(flagged, sizeof(flagged), 0, &status);
+	fstat_loadm(mactest, sizeof(mactest), 0, &status);
 	ASSERT_EQUALS(0, status);
-	ASSERT("what a symbol is is noted", strstr(dir_output, "  Symbol table       : 4 symbols\n"
-		"    SHOW   $1234 (4660) macro\n"
+	ASSERT("macros, NARG and an undefined symbol are noted", strstr(dir_output, "  Symbol table       : 13 symbols\n"
+		"    FLAG   $3039 (12345)\n"
+		"    D0001  $301A (12314)\n"
+		"    L0001  $3010 (12304)\n"
+		"    MSG2   $302C (12332)\n"
+		"    D0000  $300D (12301)\n"
+		"    L0000  $3003 (12291)\n"
+		"    MSG1   $3020 (12320)\n"
 		"    NARG   $0002 (2) redefinable\n"
+		"    START  $3000 (12288)\n"
+		"    COUNT  $0000 (0) undefined\n"
+		"    STORE  $4B4B (19275) macro\n"
+		"    PRINT  $4AD7 (19159) macro\n"
+		"    CHROUT $A002 (40962)\n") != NULL);
+	fstat_loadm(errtest, sizeof(errtest), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("a symbol defined twice is noted", strstr(dir_output, "  Symbol table       : 3 symbols\n"
+		"    TWO    $0001 (1) multiply defined\n"
 		"    GONE   $0000 (0) undefined\n"
-		"    TWO    $0002 (2) multiply defined\n") != NULL);
+		"    START  $3100 (12544)\n") != NULL);
 	fstat_loadm(no_length, sizeof(no_length), 0, &status);
 	ASSERT_EQUALS(0, status);
 	ASSERT("an entry with no name is only counted", strstr(dir_output, "  Extra bytes        : 7\n") != NULL);
