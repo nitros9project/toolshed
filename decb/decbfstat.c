@@ -228,6 +228,7 @@ static int do_fstat(char **argv, char *p)
 
 
 #define LOADM_HEADER	5
+#define SYMBOL_LENGTH	0x0F
 
 static u_int be16(const u_char *p)
 {
@@ -237,9 +238,11 @@ static u_int be16(const u_char *p)
 
 /* Print the extra bytes after the postamble as the symbol table EDTASM's /WS
    switch appends, if they are one.  The table is a 5 byte header ($01, the
-   length of the entries plus one, and $0000), then each symbol as its length
-   with the high bit set, its name and its value, and a zero byte to end it.
-   Anything else, a name that isn't printable included, is only counted. */
+   number of bytes after the header, and $0000), then each symbol as a byte
+   with the high bit set and the name's length in the low four bits, the name
+   and its value, and a zero byte to end it.  EDTASM also sets $10 in that
+   byte for a symbol used before it is defined.  Anything else, a name that
+   isn't printable or a length that disagrees included, is only counted. */
 static void print_symbol_table(const u_char *data, u_int count)
 {
 	u_int offset = LOADM_HEADER;
@@ -254,7 +257,7 @@ static void print_symbol_table(const u_char *data, u_int count)
 	/* First check the whole table, so nothing is printed for one that isn't. */
 	while (offset < count && data[offset] != 0)
 	{
-		u_int length = data[offset] & 0x7F;
+		u_int length = data[offset] & SYMBOL_LENGTH;
 		u_int i;
 
 		if ((data[offset] & 0x80) == 0 || length == 0 || offset + 1 + length + 2 > count)
@@ -273,7 +276,7 @@ static void print_symbol_table(const u_char *data, u_int count)
 		offset += 1 + length + 2;
 		symbols++;
 	}
-	if (offset >= count)
+	if (offset >= count || be16(&data[1]) != offset + 1 - LOADM_HEADER)
 	{
 		printf("\n  Extra bytes        : %u", count);
 		return;
@@ -283,7 +286,7 @@ static void print_symbol_table(const u_char *data, u_int count)
 	offset = LOADM_HEADER;
 	while (data[offset] != 0)
 	{
-		int length = data[offset] & 0x7F;
+		int length = data[offset] & SYMBOL_LENGTH;
 		u_int value = be16(&data[offset + 1 + length]);
 
 		printf("\n    %-6.*s $%04X (%u)", length, (const char *)&data[offset + 1], value, value);
