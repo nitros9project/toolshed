@@ -1490,7 +1490,9 @@ This command is intended to work on the host file system only.
 </table>
 #### Description
 
-The bulkerase command creates a file on the host file system which itself is an empty Cassette BASIC image. This image can then be used to hold files.
+The bulkerase command creates a file on the host file system which itself is an empty Cassette BASIC image. This image can then be used to hold files. The name decides the kind of image: a name ending in `.wav` makes a WAV file of silence, and one ending in `.cas` or `.c10` makes an empty CAS file. Other names are skipped. An existing file is emptied.
+
+The options apply to WAV files only. `-b` must be 8, 16, 24 or 32, `-s` above 0, and `-l` not negative. If an image can't be made, bulkerase says so and exits with an error once it has tried the others.
 
 #### Examples
 
@@ -1536,7 +1538,7 @@ This command is intended for Cassette BASIC images only.
 
 #### Description
 
-fstat displays detailed information about a file.
+fstat displays detailed information about a file: its type, whether it is ASCII or binary, whether it is written with gaps between blocks, and, for a machine language program, its load and execution addresses. A value Color BASIC doesn't write is shown in hex. A file that isn't on a cassette image is reported as such. If any file given can't be opened, fstat still shows the others, and exits with an error.
 
 #### Example
 	cecb fstat test.wav,HELLO

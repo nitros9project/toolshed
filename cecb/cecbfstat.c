@@ -27,6 +27,7 @@ static char const *const helpMessage[] = {
 int cecbfstat(int argc, char *argv[])
 {
 	error_code ec = 0;
+	error_code result = 0;
 	char *p = NULL;
 	int i;
 
@@ -74,6 +75,10 @@ int cecbfstat(int argc, char *argv[])
 			if (ec != 0)
 			{
 				fprintf(stderr, "%s: error %d\n", p, ec);
+				if (result == 0)
+				{
+					result = ec;
+				}
 			}
 
 			printf("\n");
@@ -86,7 +91,7 @@ int cecbfstat(int argc, char *argv[])
 		return (0);
 	}
 
-	return (ec);
+	return (result);
 }
 
 
@@ -106,7 +111,10 @@ static int do_fstat(char **argv, char *p)
 	ec = _coco_gs_pathtype(path, &path_type);
 
 	if (ec != 0)
+	{
+		_coco_close(path);
 		return ec;
+	}
 
 	if (path_type == CECB)
 	{
