@@ -450,7 +450,11 @@ static error_code CopyCECBFile(char *srcfile, char *dstfile, int eolTranslate,
 			buffer_size = binconcat_size;
 		}
 		else
-			return -1;
+		{
+			free(buffer);
+			_coco_close(path);
+			return ec;
+		}
 	}
 
 	_coco_identify_image(dstfile, &dst_path_type);
