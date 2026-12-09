@@ -8,6 +8,7 @@
 
 #include "tinytest.h"
 #include <toolshed.h>
+#include <os9module.h>
 #include <utime.h>
 #include <time.h>
 #include "testposix.h"
@@ -2999,6 +3000,580 @@ void test_os9_id_full_name()
 	remove("test_id_name.dsk");
 }
 
+/* Give an OS-9/6809 module of size bytes its ID, size, header parity and
+   CRC; the rest of it is the caller's. */
+static void seal_os9_module(u_char *module, u_int size)
+{
+	u_char crc[3] = { 0xFF, 0xFF, 0xFF };
+	u_char parity = 0;
+	int i;
+
+	module[0] = 0x87;
+	module[1] = 0xCD;
+	module[2] = (u_char) (size >> 8);
+	module[3] = (u_char) size;
+	for (i = 0; i < 8; i++)
+		parity ^= module[i];
+	module[8] = (u_char) ~parity;
+	_os9_crc_compute(module, size - 3, crc);
+	module[size - 3] = (u_char) ~crc[0];
+	module[size - 2] = (u_char) ~crc[1];
+	module[size - 1] = (u_char) ~crc[2];
+}
+
+/* The same for an OS-9/68K module, whose header is 48 bytes. */
+static void seal_osk_module(u_char *module, u_int size)
+{
+	u_char crc[3] = { 0xFF, 0xFF, 0xFF };
+	unsigned int parity = 0;
+	int i;
+
+	module[0] = 0x4A;
+	module[1] = 0xFC;
+	module[4] = (u_char) (size >> 24);
+	module[5] = (u_char) (size >> 16);
+	module[6] = (u_char) (size >> 8);
+	module[7] = (u_char) size;
+	for (i = 0; i < 46; i += 2)
+		parity ^= (module[i] << 8) | module[i + 1];
+	parity = ~parity & 0xFFFF;
+	module[46] = (u_char) (parity >> 8);
+	module[47] = (u_char) parity;
+	_os9_crc_compute(module, size - 3, crc);
+	module[size - 3] = (u_char) ~crc[0];
+	module[size - 2] = (u_char) ~crc[1];
+	module[size - 1] = (u_char) ~crc[2];
+}
+
+/* A 6809 program module named TPROG, edition 7, of 21 bytes. */
+static u_int make_os9_program(u_char *module)
+{
+	static const u_char body[] = {
+		0, 0, 0, 0, 0x00, 0x0D, 0x11, 0x81, 0,
+		0x00, 0x12, 0x01, 0x00,			/* exec, mem */
+		'T', 'P', 'R', 'O', 0x80 | 'G', 7,	/* name, edition */
+		0, 0, 0					/* CRC */
+	};
+
+	memcpy(module, body, sizeof(body));
+	seal_os9_module(module, sizeof(body));
+
+	return sizeof(body);
+}
+
+/* A 6809 device descriptor named TDESC, for RBF and TDRV. */
+static u_int make_os9_descriptor(u_char *module)
+{
+	static const u_char body[] = {
+		0, 0, 0, 0, 0x00, 0x13, 0xF1, 0x81, 0,
+		0x00, 0x19, 0x00, 0x1C,			/* fmgr, driver */
+		0xFF, 0xFF, 0xC0, 0x00, 0x01, 0x01,	/* mode, port, opt, dtype */
+		'T', 'D', 'E', 'S', 0x80 | 'C', 3,	/* name, edition */
+		'R', 'B', 0x80 | 'F',			/* file manager */
+		'T', 'D', 'R', 0x80 | 'V',		/* driver */
+		0, 0, 0
+	};
+
+	memcpy(module, body, sizeof(body));
+	seal_os9_module(module, sizeof(body));
+
+	return sizeof(body);
+}
+
+/* An OS-9/68K program module named TOSK, of size bytes (at least 80). */
+static u_int make_osk_program(u_char *module, u_int size)
+{
+	memset(module, 0, size);
+	module[3] = 0x01;			/* M$SysRev */
+	module[9] = 0x02;			/* M$Owner 0.2 */
+	module[11] = 0x05;
+	module[15] = 0x48;			/* M$Name */
+	module[16] = 0x05;			/* M$Accs: owner and group read/execute */
+	module[17] = 0x55;
+	module[18] = Prgrm;			/* M$Type */
+	module[19] = Objct;			/* M$Lang */
+	module[20] = 0x80;			/* M$Attr: sharable */
+	module[21] = 0x01;
+	module[23] = 0x0C;			/* M$Edit 12 */
+	module[0x33] = 0x50;			/* M$Exec */
+	module[0x3B] = 0x40;			/* M$Mem */
+	module[0x3F] = 0x80;			/* M$Stack */
+	memcpy(module + 0x48, "TOSK", 5);
+	seal_osk_module(module, size);
+
+	return size;
+}
+
+/* Run ident with options on bytes, giving its status and output. */
+static int run_ident(const char *options, const u_char *bytes, size_t size, char *output, size_t capacity)
+{
+	char command[128];
+	int length;
+
+	write_bytes("test_ident.bin", bytes, size);
+	length = snprintf(command, sizeof(command), "../os9/os9 ident %s test_ident.bin", options);
+	if (length < 0 || (size_t) length >= sizeof(command))
+		return -100;
+
+	return run_command_timed(command, 5, output, capacity);
+}
+
+/* ident shows each 6809 module of a merged file, fully or with -s. */
+void test_os9_ident_6809_modules()
+{
+	static u_char merged[256];
+	static char output[8192];
+	u_int size;
+	int status;
+
+	size = make_os9_program(merged);
+	size += make_os9_descriptor(merged + size);
+
+	status = run_ident("", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the program", strstr(output, "Header for : TPROG\n") != NULL);
+	ASSERT("its size", strstr(output, "Module size: $16  #22\n") != NULL);
+	ASSERT("its exec", strstr(output, "Exec. off  : $0012  #18\n") != NULL);
+	ASSERT("its data", strstr(output, "Data size  : $0100  #256\n") != NULL);
+	ASSERT("its edition", strstr(output, "Edition    : $07  #7\n") != NULL);
+	ASSERT("its kind", strstr(output, "Prog mod, 6809 Obj, re-ent, R/O\n") != NULL);
+	ASSERT("the descriptor", strstr(output, "Header for : TDESC\n") != NULL);
+	ASSERT("its file manager", strstr(output, "File Mgr   : RBF\n") != NULL);
+	ASSERT("its driver", strstr(output, "Driver     : TDRV\n") != NULL);
+	ASSERT("its edition", strstr(output, "Edition    : $03  #3\n") != NULL);
+	ASSERT("its kind", strstr(output, "Device Descriptor mod, 6809 Obj, re-ent, R/O\n") != NULL);
+	ASSERT_EQUALS(2, count_text(output, "(Good)"));
+
+	status = run_ident("-s", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("short program", strstr(output, "    7 $11 $") != NULL && strstr(output, " . TPROG\n") != NULL);
+	ASSERT("short descriptor", strstr(output, "    3 $F1 $") != NULL && strstr(output, " . TDESC\n") != NULL);
+
+	/* A wrong CRC is shown, with the one it should be. */
+	merged[20] ^= 0x01;
+	status = run_ident("", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the mismatch", strstr(output, "(Mismatch calculated: $") != NULL);
+	status = run_ident("-s", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("marked", strstr(output, " ? TPROG\n") != NULL);
+
+	remove("test_ident.bin");
+}
+
+/* ident shows an OS-9/68K module, fully or with -s, and one bigger than
+   64K, which once ran past ident's buffer. */
+void test_os9_ident_68k_modules()
+{
+	static u_char module[70000];
+	static char output[8192];
+	int status;
+
+	make_osk_program(module, 96);
+	status = run_ident("", module, 96, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the name", strstr(output, "Header for :      TOSK\n") != NULL);
+	ASSERT("the size", strstr(output, "Module size:      $60           #96\n") != NULL);
+	ASSERT("the owner", strstr(output, "Owner:            2.5\n") != NULL);
+	ASSERT("the CRC", strstr(output, "Good CRC\n") != NULL);
+	ASSERT("the edition", strstr(output, "Edition:          $C            #12\n") != NULL);
+	ASSERT("the permissions", strstr(output, "Permission:       $555          -----e-r-e-r-e-r\n") != NULL);
+	ASSERT("the exec", strstr(output, "Exec. off:        $50           #80\n") != NULL);
+	ASSERT("the stack", strstr(output, "Stack size:       $80           #128\n") != NULL);
+	ASSERT("its kind", strstr(output, "Prog Mod, 68000 obj, Sharable\n") != NULL);
+
+	status = run_ident("-s", module, 96, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("short", strncmp(output, "   12 $0101 $", 13) == 0 && strstr(output, " . TOSK\n") != NULL);
+	ASSERT_EQUALS(1, count_lines(output));
+
+	/* Types and languages past the tables are shown as such. */
+	module[18] = 0x20;
+	module[19] = 0x30;
+	seal_osk_module(module, 96);
+	status = run_ident("", module, 96, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("unknown kind", strstr(output, "\n???, ???, Sharable\n") != NULL);
+
+	make_osk_program(module, sizeof(module));
+	status = run_ident("", module, sizeof(module), output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the big one", strstr(output, "Module size:      $11170        #70000\n") != NULL);
+	ASSERT("its CRC", strstr(output, "Good CRC\n") != NULL);
+
+	remove("test_ident.bin");
+}
+
+/* Damaged modules stop ident with an error, after the good ones before
+   them, and never take it past the file. */
+void test_os9_ident_bad_modules()
+{
+	static u_char merged[512];
+	static char output[8192];
+	u_int good, size;
+	int status;
+
+	good = make_os9_program(merged);
+
+	/* A broken header parity. */
+	size = good + make_os9_program(merged + good);
+	merged[good + 8] ^= 0x01;
+	status = run_ident("", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BMID, status);
+	ASSERT_EQUALS(1, count_text(output, "Header for : TPROG"));
+	ASSERT("the parity", strstr(output, "Bad header parity.  Expected 0xFF, got 0x") != NULL);
+
+	/* A size smaller than the header, with good parity. */
+	make_os9_program(merged + good);
+	merged[good + 2] = 0;
+	merged[good + 3] = 4;
+	merged[good + 8] = 0;
+	merged[good + 8] = (u_char) ~(merged[good] ^ merged[good + 1] ^ merged[good + 2] ^ merged[good + 3] ^
+			   merged[good + 4] ^ merged[good + 5] ^ merged[good + 6] ^ merged[good + 7]);
+	status = run_ident("", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BMID, status);
+	ASSERT("too small", strstr(output, "the module at offset 22 of test_ident.bin says it is 4 bytes") != NULL);
+
+	/* A module the file cuts short, in its body and in its header. */
+	make_os9_program(merged + good);
+	status = run_ident("", merged, size - 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("short", strstr(output, "Module short.  Expected 0x0016, got 0x0011") != NULL);
+	status = run_ident("", merged, good + 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("short header", strstr(output, "is cut short in its header") != NULL);
+
+	/* A 68K module with a broken parity, and one the file cuts short. */
+	make_osk_program(merged + good, 96);
+	merged[good + 47] ^= 0x01;
+	status = run_ident("", merged, good + 96, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BMID, status);
+	ASSERT("the 68K parity", strstr(output, "Bad header parity.  Expected 0xFFFF, got 0x") != NULL);
+	make_osk_program(merged + good, 96);
+	status = run_ident("", merged, good + 60, output, sizeof(output));
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("short 68K", strstr(output, "Module short.  Expected 0x0060, got 0x003C") != NULL);
+
+	/* A name offset past the module is shown as "?", not read. */
+	merged[good + 4] = 0x7F;
+	merged[good + 5] = 0xF0;
+	merged[good + 8] = 0;
+	seal_os9_module(merged + good, 22);
+	merged[good + 4] = 0x7F;
+	merged[good + 5] = 0xF0;
+	merged[good + 8] = (u_char) ~(merged[good] ^ merged[good + 1] ^ merged[good + 2] ^ merged[good + 3] ^
+			   merged[good + 4] ^ merged[good + 5] ^ merged[good + 6] ^ merged[good + 7]);
+	status = run_ident("", merged, good + 22, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("no name", strstr(output, "Header for : ?\n") != NULL);
+
+	/* What isn't a module ends the list without an error. */
+	memset(merged + good, 0, 8);
+	status = run_ident("", merged, good + 8, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the module first", strstr(output, "Header for : TPROG") != NULL);
+	ASSERT("then the rest", strstr(output, "Not OS9 module, skipping.") != NULL);
+
+	/* A file that isn't there is reported once. */
+	remove("test_ident_missing.bin");
+	status = run_command_timed("../os9/os9 ident test_ident_missing.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT_EQUALS(1, count_text(output, "ident: error 216 opening file test_ident_missing.bin"));
+
+	remove("test_ident.bin");
+}
+
+#define DCHECK_IMAGE	"test_dcheck.dsk"
+
+/* Write bytes into the dcheck image at offset. */
+static void dcheck_poke(long offset, const void *bytes, size_t size)
+{
+	FILE *fp = fopen(DCHECK_IMAGE, "r+b");
+
+	ASSERT("the image exists", fp != NULL);
+	fseek(fp, offset, SEEK_SET);
+	fwrite(bytes, 1, size, fp);
+	fclose(fp);
+}
+
+/* A full sized image, with format's options, holding A and B of 300 bytes
+   each and an empty directory D. */
+static void dcheck_image(const char *options)
+{
+	u_char data[300];
+	char command[128];
+	int status, length;
+
+	memset(data, 'x', sizeof(data));
+	write_bytes("test_dcheck.bin", data, sizeof(data));
+	remove(DCHECK_IMAGE);
+	length = snprintf(command, sizeof(command), "../os9/os9 format -q -e %s " DCHECK_IMAGE, options);
+	ASSERT_EQUALS(1, length > 0 && (size_t) length < sizeof(command));
+	status = run_command_timed(command, 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 copy test_dcheck.bin " DCHECK_IMAGE ",A", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 copy test_dcheck.bin " DCHECK_IMAGE ",B", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 makdir " DCHECK_IMAGE ",D", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	remove("test_dcheck.bin");
+}
+
+/* A file's descriptor LSN and its first segment. */
+static void dcheck_file(const char *name, u_int *fd_lsn, fd_stats *fd)
+{
+	char pathlist[64];
+	int length;
+	os9_path_id p;
+
+	length = snprintf(pathlist, sizeof(pathlist), DCHECK_IMAGE ",%s", name);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(pathlist));
+	ASSERT_EC(0, _os9_open(&p, pathlist, strcmp(name, "D") == 0 ? FAM_DIR | FAM_READ : FAM_READ));
+	*fd_lsn = p->pl_fd_lsn;
+	ASSERT_EC(0, _os9_gs_fd(p, sizeof(*fd), fd));
+	ASSERT_EC(0, _os9_close(p));
+}
+
+/* Write a file descriptor back. */
+static void dcheck_put_fd(u_int fd_lsn, const fd_stats *fd)
+{
+	dcheck_poke((long) fd_lsn * 256, fd, sizeof(*fd));
+}
+
+/* Run dcheck with options on the image. */
+static int dcheck_run(const char *options, char *output, size_t capacity)
+{
+	char command[128];
+	int length = snprintf(command, sizeof(command), "../os9/os9 dcheck %s " DCHECK_IMAGE, options);
+
+	if (length < 0 || (size_t) length >= sizeof(command))
+		return -100;
+
+	return run_command_timed(command, 10, output, capacity);
+}
+
+/* Two files sharing sectors, on a disk of 2 sector clusters: -p names both
+   files for each shared sector, -b hides the lines for sectors that are
+   allocated but unused, and -s shows only the counts. */
+void test_os9_dcheck_shared_sectors()
+{
+	static char output[65536];
+	char expected[128];
+	int length;
+	fd_stats a, b;
+	u_int a_lsn, b_lsn, shared;
+	int status;
+
+	dcheck_image("-c2");
+	dcheck_file("A", &a_lsn, &a);
+	dcheck_file("B", &b_lsn, &b);
+	shared = int3(a.fd_seg[0].lsn);
+	memcpy(b.fd_seg[0].lsn, a.fd_seg[0].lsn, 3);
+	dcheck_put_fd(b_lsn, &b);
+
+	status = dcheck_run("-p", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("2 sector clusters", strstr(output, "2 sectors per cluster\n") != NULL);
+	length = snprintf(expected, sizeof(expected), "Sector $%6.6X was previously allocated\n", shared);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(expected));
+	ASSERT("the shared sector", strstr(output, expected) != NULL);
+	ASSERT("each of its sectors", strstr(output, "3 previously allocated cluster found\n") != NULL);
+	ASSERT("the pathlists", strstr(output, "\nPathlists for questionable clusters\n") != NULL);
+	length = snprintf(expected, sizeof(expected), "Sector $%6.6X in path: " DCHECK_IMAGE ",./A\n", shared);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(expected));
+	ASSERT("A is named", strstr(output, expected) != NULL);
+	length = snprintf(expected, sizeof(expected), "Sector $%6.6X in path: " DCHECK_IMAGE ",./B\n", shared);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(expected));
+	ASSERT("B is named", strstr(output, expected) != NULL);
+	ASSERT("each once", count_text(output, expected) == 1);
+	ASSERT("B's own sectors are unused", strstr(output, ") in allocation map but not in file structure\n") != NULL);
+	ASSERT("damaged", strstr(output, "file structure is NOT intact\n") != NULL);
+	ASSERT("the directories", strstr(output, "2 directories\n") != NULL);
+	ASSERT("the files", strstr(output, "2 files\n") != NULL);
+
+	status = dcheck_run("-b", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("no unused lines", strstr(output, ") in allocation map but not in file structure\n") == NULL);
+	ASSERT("still counted", strstr(output, "\n3 clusters in allocation map but not in file structure\n") != NULL);
+	ASSERT("no pathlists without -p", strstr(output, "Pathlists") == NULL);
+
+	status = dcheck_run("-s", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("no summary", strstr(output, "previously allocated cluster found") == NULL);
+	ASSERT("the counts", strstr(output, "2 directories\n2 files\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+}
+
+/* Sectors in the file structure but not the allocation map are named by -p
+   with their sector numbers, not their cluster numbers, file descriptors
+   included. */
+void test_os9_dcheck_unallocated_paths()
+{
+	static char output[65536];
+	char expected[128];
+	int length;
+	os9_path_id p;
+	fd_stats a;
+	u_int a_lsn, data;
+	int status;
+
+	dcheck_image("-c2");
+	dcheck_file("A", &a_lsn, &a);
+	data = int3(a.fd_seg[0].lsn);
+	ASSERT_EC(0, _os9_open(&p, DCHECK_IMAGE ",@", FAM_READ | FAM_WRITE));
+	_os9_delbit(p->bitmap, data / 2, 1);
+	_os9_delbit(p->bitmap, a_lsn / 2, 1);
+	ASSERT_EC(0, _os9_close(p));
+
+	status = dcheck_run("-p", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	length = snprintf(expected, sizeof(expected), "Sector $%6.6X in path: " DCHECK_IMAGE ",./A\n", data);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(expected));
+	ASSERT("the data sector", strstr(output, expected) != NULL);
+	length = snprintf(expected, sizeof(expected), "Sector $%6.6X in path: " DCHECK_IMAGE ",./A\n", a_lsn);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(expected));
+	ASSERT("the file descriptor", strstr(output, expected) != NULL);
+	ASSERT("damaged", strstr(output, "file structure is NOT intact\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+}
+
+/* A sector number at or past the end of the disk is reported, and dcheck
+   neither reads nor marks past it. */
+void test_os9_dcheck_past_the_end()
+{
+	static char output[65536];
+	const u_char end[3] = { 0x00, 0x02, 0x76 };	/* 630, the first past the end */
+	fd_stats b, d;
+	u_int b_lsn, d_lsn;
+	long offset;
+	int status;
+
+	dcheck_image("");
+	offset = os9_entry_offset(DCHECK_IMAGE ",.", "A");
+	ASSERT("A's entry", offset >= 0);
+	dcheck_poke(offset + D_NAMELEN, end, sizeof(end));
+
+	dcheck_file("B", &b_lsn, &b);
+	_int3(629, b.fd_seg[0].lsn);
+	_int2(2, b.fd_seg[0].num);
+	dcheck_put_fd(b_lsn, &b);
+
+	dcheck_file("D", &d_lsn, &d);
+	_int3(630, d.fd_seg[0].lsn);
+	dcheck_put_fd(d_lsn, &d);
+
+	status = dcheck_run("", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("A's entry", strstr(output, "File: " DCHECK_IMAGE ",./A, contains bad LSN\n") != NULL);
+	ASSERT("B's segment", strstr(output, "*** Bad FD segment ($000275-$000277) for file: " DCHECK_IMAGE ",./B") != NULL);
+	ASSERT("D's segment", strstr(output, "File descriptor for directory " DCHECK_IMAGE ",./D is bad") != NULL);
+	ASSERT("three bad", strstr(output, "3 bad file descriptor sector\n") != NULL);
+	ASSERT("damaged", strstr(output, "file structure is NOT intact\n") != NULL);
+	ASSERT("to the end", strstr(output, "2 directories\n1 files\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+}
+
+/* On an image shorter than its disk, a file descriptor past the image's end
+   is reported as unreadable rather than ending dcheck. */
+void test_os9_dcheck_short_image()
+{
+	static char output[65536];
+	const u_char lsn[3] = { 0x00, 0x02, 0x58 };	/* 600 */
+	long offset;
+	int status;
+
+	remove(DCHECK_IMAGE);
+	write_bytes("test_dcheck.bin", (const u_char *) "hello", 5);
+	status = run_command_timed("../os9/os9 format -q " DCHECK_IMAGE, 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 copy test_dcheck.bin " DCHECK_IMAGE ",H", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	offset = os9_entry_offset(DCHECK_IMAGE ",.", "H");
+	ASSERT("H's entry", offset >= 0);
+	dcheck_poke(offset + D_NAMELEN, lsn, sizeof(lsn));
+
+	status = dcheck_run("", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("reported", strstr(output, "File: " DCHECK_IMAGE ",./H, its file descriptor at $000258 can't be read\n") != NULL);
+	ASSERT("to the end", strstr(output, "1 bad file descriptor sector\n") != NULL && strstr(output, "1 directory\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+	remove("test_dcheck.bin");
+}
+
+/* A volume name or a directory entry's name that fills its field without a
+   last byte marked is read to the end of the field and no further. */
+void test_os9_dcheck_unended_names()
+{
+	static char output[65536];
+	u_char name[D_NAMELEN];
+	u_char volume[32];
+	char expected[128];
+	long offset;
+	int status;
+
+	dcheck_image("");
+	memset(volume, 'V', sizeof(volume));
+	dcheck_poke(0x1F, volume, sizeof(volume));
+	offset = os9_entry_offset(DCHECK_IMAGE ",.", "A");
+	ASSERT("A's entry", offset >= 0);
+	memset(name, 'N', sizeof(name));
+	dcheck_poke(offset, name, sizeof(name));
+
+	status = dcheck_run("", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	strcpy(expected, "Volume - '");
+	memset(expected + 10, 'V', 32);
+	strcpy(expected + 42, "' in file: " DCHECK_IMAGE "\n");
+	ASSERT("the volume", strstr(output, expected) != NULL);
+	ASSERT("intact", strstr(output, "file structure is intact\n") != NULL);
+	ASSERT("both files", strstr(output, "2 files\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+}
+
+/* A file rather than a disk, a name too long, an image that isn't there and
+   a cluster size of 0 are errors, each reported once. */
+void test_os9_dcheck_errors()
+{
+	static char output[65536];
+	static char command[512];
+	const u_char zero[2] = { 0, 0 };
+	int status;
+
+	dcheck_image("");
+	status = dcheck_run("", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("intact", strstr(output, "file structure is intact\n") != NULL);
+
+	status = run_command_timed("../os9/os9 dcheck " DCHECK_IMAGE ",A", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+	ASSERT_EQUALS(1, count_text(output, "only OS-9 disks"));
+
+	strcpy(command, "../os9/os9 dcheck ");
+	memset(command + 18, 'x', 300);
+	command[18 + 300] = '\0';
+	status = run_command_timed(command, 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+	ASSERT("too long", strstr(output, "is too long") != NULL);
+
+	remove("test_dcheck_missing.dsk");
+	status = run_command_timed("../os9/os9 dcheck test_dcheck_missing.dsk", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT_EQUALS(1, count_text(output, "dcheck: error 216"));
+
+	dcheck_poke(6, zero, sizeof(zero));	/* DD.BIT */
+	status = dcheck_run("", output, sizeof(output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("the reason", strstr(output, "Sectors per cluster cannot be zero.\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+}
+
 int main()
 {
 	remove("test.dsk");
@@ -3066,5 +3641,14 @@ int main()
 	RUN(test_os9_modbust_from_image);
 	RUN(test_os9_id_bad_images);
 	RUN(test_os9_id_full_name);
+	RUN(test_os9_ident_6809_modules);
+	RUN(test_os9_ident_68k_modules);
+	RUN(test_os9_ident_bad_modules);
+	RUN(test_os9_dcheck_shared_sectors);
+	RUN(test_os9_dcheck_unallocated_paths);
+	RUN(test_os9_dcheck_past_the_end);
+	RUN(test_os9_dcheck_short_image);
+	RUN(test_os9_dcheck_unended_names);
+	RUN(test_os9_dcheck_errors);
 	return TEST_REPORT();
 }

@@ -828,6 +828,114 @@ void test_cecb_command_exit_status()
 	remove("cecb_exit_ml");
 }
 
+/* copy -f decodes S-records onto a tape as a machine language program, and
+   copy -s encodes it back; decb list -s encodes it too. */
+void test_cecb_command_copy_srec()
+{
+	static const char srec[] = "S00600004844521B\nS1063000AABBCC98\nS10440007E3D\nS9033001CB\n";
+	static const unsigned char binary[] = {
+		0x00, 0x00, 0x03, 0x30, 0x00, 0xAA, 0xBB, 0xCC,
+		0x00, 0x00, 0x01, 0x40, 0x00, 0x7E,
+		0xFF, 0x00, 0x00, 0x30, 0x01
+	};
+	static const unsigned char single[] = {
+		0x00, 0x00, 0x03, 0x30, 0x00, 0xAA, 0xBB, 0xCC,
+		0xFF, 0x00, 0x00, 0x30, 0x01
+	};
+	unsigned char back[256];
+	size_t got;
+	int status;
+	error_code ec;
+
+	remove("cecb_srec.bin");
+	remove("cecb_srec_back.s19");
+	ec = _cecb_bulkerase("cecb_srec.cas", 0, 0, 0);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(1, write_test_file("cecb_srec.s19", srec, sizeof(srec) - 1));
+
+	status = run_command_timed("../cecb/cecb copy -f cecb_srec.s19 cecb_srec.cas,PROG", 20,
+				   cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../cecb/cecb dir cecb_srec.cas", 20, cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("a machine language program", strstr(cecb_dir_output, "PROG     2") != NULL);
+
+	status = run_command_timed("../cecb/cecb copy cecb_srec.cas,PROG cecb_srec.bin", 20,
+				   cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(0, status);
+	got = read_test_file("cecb_srec.bin", back, sizeof(back));
+	ASSERT_EQUALS(sizeof(binary), got);
+	ASSERT_EQUALS(0, memcmp(binary, back, sizeof(binary)));
+
+	status = run_command_timed("../cecb/cecb copy -s cecb_srec.cas,PROG cecb_srec_back.s19", 20,
+				   cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(0, status);
+	got = read_test_file("cecb_srec_back.s19", back, sizeof(back) - 1);
+	back[got] = '\0';
+	ASSERT("the S1 records", strstr((char *) back, "S1063000AABBCC98") != NULL
+	       && strstr((char *) back, "S10440007E3D") != NULL);
+	ASSERT("the S9 record", strstr((char *) back, "S9033001CB") != NULL);
+
+	status = run_command_timed("../decb/decb list -s cecb_srec.cas,PROG", 20, cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS("S1063000AABBCC98\nS10440007E3D\nS9033001CB\n", cecb_dir_output);
+
+	/* A program saved with no gaps is one block, which list -s gives its
+	   load and exec addresses. */
+	ASSERT_EQUALS(1, write_test_file("cecb_srec.bin", single, sizeof(single)));
+	status = run_command_timed("../cecb/cecb copy -2 -b -n cecb_srec.bin cecb_srec.cas,ONE", 20,
+				   cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../decb/decb list -s cecb_srec.cas,ONE", 20, cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS("S1063000AABBCC98\nS9033001CB\n", cecb_dir_output);
+
+	remove("cecb_srec.cas");
+	remove("cecb_srec.s19");
+	remove("cecb_srec_back.s19");
+	remove("cecb_srec.bin");
+}
+
+/* A damaged S-record file is refused with the code of what is wrong, and
+   puts nothing on the tape. */
+void test_cecb_command_copy_srec_errors()
+{
+	static const char bad_checksum[] = "S1063000AABBCC99\nS9033001CB\n";
+	static const char header_only[] = "S00600004844521B\n";
+	int status;
+	error_code ec;
+
+	ec = _cecb_bulkerase("cecb_srec.cas", 0, 0, 0);
+	ASSERT_EQUALS(0, ec);
+
+	ASSERT_EQUALS(1, write_test_file("cecb_srec.s19", bad_checksum, sizeof(bad_checksum) - 1));
+	status = run_command_timed("../cecb/cecb copy -f cecb_srec.s19 cecb_srec.cas,BAD", 20,
+				   cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(EOS_CRC, status);
+	ASSERT("the line", strstr(cecb_dir_output, "S-record line 1: bad checksum") != NULL);
+
+	ASSERT_EQUALS(1, write_test_file("cecb_srec.s19", header_only, sizeof(header_only) - 1));
+	status = run_command_timed("../cecb/cecb copy -f cecb_srec.s19 cecb_srec.cas,BAD", 20,
+				   cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("the reason", strstr(cecb_dir_output, "no S1 records") != NULL);
+
+	/* Text is not a binary to encode. */
+	ASSERT_EQUALS(1, write_test_file("cecb_srec.s19", header_only, sizeof(header_only) - 1));
+	status = run_command_timed("../cecb/cecb copy -s cecb_srec.s19 cecb_srec_back.s19", 20,
+				   cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("the reason", strstr(cecb_dir_output, "is not a block or a postamble") != NULL);
+	ASSERT_EQUALS(0, file_exists("cecb_srec_back.s19"));
+
+	status = run_command_timed("../cecb/cecb dir cecb_srec.cas", 20, cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("nothing on the tape", strstr(cecb_dir_output, "BAD") == NULL);
+
+	remove("cecb_srec.cas");
+	remove("cecb_srec.s19");
+}
+
 int main()
 {
 	RUN(test_cecb_command_copy_basic_data);
@@ -844,6 +952,8 @@ int main()
 	RUN(test_cecb_command_dumpblock);
 	RUN(test_cecb_command_copy_same_name);
 	RUN(test_cecb_command_exit_status);
+	RUN(test_cecb_command_copy_srec);
+	RUN(test_cecb_command_copy_srec_errors);
 
 	return TEST_REPORT();
 }

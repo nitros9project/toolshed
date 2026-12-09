@@ -396,7 +396,11 @@ static error_code CopyCECBFile(char *srcfile, char *dstfile, int eolTranslate,
 				buffer_size = encode_size;
 			}
 			else
-				return -1;
+			{
+				free(buffer);
+				_coco_close(path);
+				return ec;
+			}
 		}
 		else if (s_record == -1)	/* s record decode */
 		{
@@ -423,7 +427,11 @@ static error_code CopyCECBFile(char *srcfile, char *dstfile, int eolTranslate,
 					gap = 0xff;
 			}
 			else
-				return -1;
+			{
+				free(buffer);
+				_coco_close(path);
+				return ec;
+			}
 		}
 	}
 

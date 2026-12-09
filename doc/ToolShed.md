@@ -502,6 +502,8 @@ This command is intended for RBF disk images only.
 
 The dcheck command verifies the integrity of an RBF disk image's structure by running a series of internal tests to determine the veracity of the bitmap to the actual state of the file system.
 
+With -p, each questionable sector is listed with the pathlist of every file or directory that uses it, as `Sector $00000D in path: disk.dsk,./FILE`. File descriptors and sector numbers past the end of the disk, and sectors the image is too short to hold, are counted as bad file descriptor sectors.
+
 #### Examples
 
 Using dcheck to verify an RBF disk image:
@@ -887,6 +889,8 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 #### Description
 
 The ident command displays a summary of information about one or more OS-9 modules.
+
+Both OS-9/6809 and OS-9/68K modules are shown, and -s gives each a line of its own for either. ident stops at the first thing in a file that isn't a module. A module with a bad header parity, a size too small for its header, or a size past the end of the file stops ident with an error.
 
 #### Examples
     os9 ident l2tools,cmds/wcopy
@@ -1697,6 +1701,8 @@ This command will work on Disk BASIC, RBF disk image files and Cassette image as
 #### Description
 
 The copy command adds a file to the end of a cassette image, or copies a file from a cassette image to the host file system or a disk image. The -l option performs end of line translation when copying between the host file system and the cassette image. You should only use the -l option on text files, not binary files. There is no -r option: a file copied to a cassette image is always added after what is already there.
+
+The -f option reads S0, S1, S5, S6 and S9 records, in upper or lower case, and makes a machine-language program of a block for each S1 record. Records with addresses wider than 16 bits (S2, S3, S7 and S8), a bad checksum, or a line that isn't an S-record are refused with the line number.
 
 #### Examples
 
