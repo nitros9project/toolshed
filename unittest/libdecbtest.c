@@ -1737,6 +1737,177 @@ void test_real_rsdos_missing_sector_across_track_17()
 	remove(REAL_COPY);
 }
 
+/* Decode S-record text, which must be a C string; the result is the code. */
+static error_code srec_decode_text(const char *text, u_char **binary, u_int *size)
+{
+	return _decb_srec_decode((unsigned char *) text, (int) strlen(text), binary, size);
+}
+
+/* S-records become a block for each S1 record and a postamble with the S9
+   record's address.  S0 records, blank lines, CR LF and lower case hex are
+   all taken, and what follows S9 is not read. */
+void test_decb_srec_decode()
+{
+	static const u_char expected[] = {
+		0x00, 0x00, 0x03, 0x30, 0x00, 0xAA, 0xBB, 0xCC,
+		0x00, 0x00, 0x01, 0x40, 0x00, 0x7E,
+		0xFF, 0x00, 0x00, 0x30, 0x01
+	};
+	u_char *binary = NULL;
+	u_int size = 0;
+	error_code ec;
+
+	ec = srec_decode_text("S00600004844521B\r\n"
+			      "S1063000AABBCC98\r\n"
+			      "\r\n"
+			      "s10440007e3d\r\n"
+			      "S9033001CB\r\n"
+			      "this is never read\n", &binary, &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(sizeof(expected), size);
+	ASSERT_EQUALS(0, memcmp(expected, binary, sizeof(expected)));
+	free(binary);
+
+	/* With no S9 record, the first S1 record's address is the exec
+	   address, and S5 counts are skipped too. */
+	ec = srec_decode_text("S1063000AABBCC98\nS5030001FB\nS10440007E3D", &binary, &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(sizeof(expected), size);
+	ASSERT_EQUALS(0, memcmp(expected, binary, sizeof(expected) - 2));
+	ASSERT_EQUALS(0x30, binary[size - 2]);
+	ASSERT_EQUALS(0x00, binary[size - 1]);
+	free(binary);
+}
+
+/* Text that isn't S-records, or is damaged, is an error, and no binary is
+   made from it.  A line cut short at the end of the text is not read past. */
+void test_decb_srec_decode_errors()
+{
+	static const struct
+	{
+		const char *text;
+		error_code ec;
+	} bad[] = {
+		{ "", EOS_IA },					/* nothing */
+		{ "S00600004844521B\nS9033001CB\n", EOS_IA },	/* no S1 record */
+		{ "S1063000AABBCC99\n", EOS_CRC },		/* checksum */
+		{ "X1063000AABBCC98\n", EOS_IA },		/* not S */
+		{ "S\n", EOS_IA },				/* no type */
+		{ "S1", EOS_IA },				/* no count */
+		{ "S10", EOS_IA },				/* half a count */
+		{ "S1063000AABB", EOS_IA },			/* cut short */
+		{ "S1063000AABBCC9", EOS_IA },			/* half a byte */
+		{ "S1063000AABBCC98FF\n", EOS_IA },		/* too long */
+		{ "S1063000AABBCG98\n", EOS_IA },		/* not hex */
+		{ "S10230CD\n", EOS_IA },			/* no room for data */
+		{ "S2070030000102C5\n", EOS_IA },		/* 24 bit address */
+		{ "S3080000300001029C\n", EOS_IA },		/* 32 bit address */
+		{ "S40300FC\n", EOS_IA },			/* no such type */
+	};
+	u_char *binary;
+	u_int size;
+	size_t i;
+	error_code ec;
+
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+	{
+		char *copy = malloc(strlen(bad[i].text) + 1);
+
+		ASSERT("memory", copy != NULL);
+		strcpy(copy, bad[i].text);
+		binary = (u_char *) 1;
+		size = 99;
+		/* Passed only the characters, not the terminating zero. */
+		ec = srec_decode_text(copy, &binary, &size);
+		free(copy);
+		ASSERT_EQUALS(bad[i].ec, ec);
+		ASSERT("no binary", binary == NULL);
+		ASSERT_EQUALS(0, size);
+	}
+}
+
+/* A binary becomes S1 records of up to 32 bytes and an S9 record, and is
+   decoded back to the same blocks. */
+void test_decb_srec_encode()
+{
+	static const u_char binary[] = {
+		0x00, 0x00, 0x03, 0x30, 0x00, 0xAA, 0xBB, 0xCC,
+		0x00, 0x00, 0x01, 0x40, 0x00, 0x7E,
+		0xFF, 0x00, 0x00, 0x30, 0x01
+	};
+	u_char *back = NULL;
+	char *text = NULL;
+	u_int size = 0, back_size = 0;
+	error_code ec;
+
+	ec = _decb_srec_encode((unsigned char *) binary, sizeof(binary), &text, &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(strlen("S1063000AABBCC98\nS10440007E3D\nS9033001CB\n"), size);
+	ASSERT_EQUALS(0, memcmp("S1063000AABBCC98\nS10440007E3D\nS9033001CB\n", text, size));
+
+	ec = _decb_srec_decode((unsigned char *) text, (int) size, &back, &back_size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(sizeof(binary), back_size);
+	ASSERT_EQUALS(0, memcmp(binary, back, sizeof(binary)));
+	free(text);
+	free(back);
+
+	/* With no postamble there is no S9 record, and nothing is nothing. */
+	ec = _decb_srec_encode((unsigned char *) binary, 14, &text, &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(strlen("S1063000AABBCC98\nS10440007E3D\n"), size);
+	free(text);
+	ec = _decb_srec_encode((unsigned char *) binary, 0, &text, &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(0, size);
+	free(text);
+}
+
+/* What isn't a machine language binary is refused rather than read past. */
+void test_decb_srec_encode_errors()
+{
+	static const u_char not_binary[] = { 'H', 'E', 'L', 'L', 'O' };
+	static const u_char long_block[] = { 0x00, 0x00, 0x10, 0x30, 0x00, 0xAA };
+	static const u_char short_header[] = { 0x00, 0x00, 0x10 };
+	static const u_char short_postamble[] = { 0x00, 0x00, 0x01, 0x30, 0x00, 0xAA, 0xFF, 0x00 };
+	char *text;
+	u_int size;
+	error_code ec;
+
+	ec = _decb_srec_encode((unsigned char *) not_binary, sizeof(not_binary), &text, &size);
+	ASSERT_EQUALS(EOS_IA, ec);
+	free(text);
+	ec = _decb_srec_encode((unsigned char *) long_block, sizeof(long_block), &text, &size);
+	ASSERT_EQUALS(EOS_IA, ec);
+	free(text);
+	ec = _decb_srec_encode((unsigned char *) short_header, sizeof(short_header), &text, &size);
+	ASSERT_EQUALS(EOS_IA, ec);
+	free(text);
+	ec = _decb_srec_encode((unsigned char *) short_postamble, sizeof(short_postamble), &text, &size);
+	ASSERT_EQUALS(EOS_IA, ec);
+	free(text);
+}
+
+/* A single block file, as a cassette holds one with no gaps, is encoded with
+   the load and exec addresses given; one too long for a block is refused. */
+void test_decb_srec_encode_single_record()
+{
+	static const u_char program[] = { 0xAA, 0xBB, 0xCC };
+	static u_char huge[70000];
+	char *text = NULL;
+	u_int size = 0;
+	error_code ec;
+
+	ec = _decb_srec_encode_sr((unsigned char *) program, sizeof(program), 0x3000, 0x3001, &text, &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(strlen("S1063000AABBCC98\nS9033001CB\n"), size);
+	ASSERT_EQUALS(0, memcmp("S1063000AABBCC98\nS9033001CB\n", text, size));
+	free(text);
+
+	ec = _decb_srec_encode_sr(huge, sizeof(huge), 0x3000, 0x3001, &text, &size);
+	ASSERT_EQUALS(EOS_IA, ec);
+}
+
 int main()
 {
 	remove("test.dsk");
@@ -1780,5 +1951,10 @@ int main()
 	RUN(test_real_rsdos_can_be_changed);
 	RUN(test_real_rsdos_exact_sizes_can_grow);
 	RUN(test_real_rsdos_missing_sector_across_track_17);
+	RUN(test_decb_srec_decode);
+	RUN(test_decb_srec_decode_errors);
+	RUN(test_decb_srec_encode);
+	RUN(test_decb_srec_encode_errors);
+	RUN(test_decb_srec_encode_single_record);
 	return TEST_REPORT();
 }

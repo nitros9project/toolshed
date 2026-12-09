@@ -6,33 +6,21 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include "decbpath.h"
 
 #define BLOCK_QUANTUM 256
 #define PREAMBLE 0x00
 #define POSTAMBLE 0xff
 
-#if defined(__linux__) || defined(WIN32) || defined(__CYGWIN__)
-static inline int digittoint(int c)
-/* implemented based on OSX man page */
-{
-	/* if not 0-9, a-f, or A-F then return 0 */
-	if (!isxdigit((unsigned char)c))
-		return 0;
-
-	if (isdigit((unsigned char)c))
-		return c - '0';
-
-	if (isupper((unsigned char)c))
-		return c - 'A' + 10;
-
-	/* not 0-9, not A-F, must be a-f */
-	return c - 'a' + 10;
-}
-#endif
 
 /* Input: Binary segmented machine language file
    Output: S-Record text file
+
+   Each block becomes S1 records of up to 32 bytes, and the postamble an S9
+   record with the exec address.  A file that ends after a block, with no
+   postamble, has no S9 record.  Anything that isn't a block or a postamble,
+   or a block longer than the rest of the file, is refused.
 */
 
 error_code _decb_srec_encode(unsigned char *in_buffer, int in_size,
@@ -43,23 +31,58 @@ error_code _decb_srec_encode(unsigned char *in_buffer, int in_size,
 	int in_buffer_position;
 	int length, address, count;
 	u_char checksum, type;
-	in_buffer_position = 0;
-	*out_buffer = malloc(BLOCK_QUANTUM);
-	buffer_size = BLOCK_QUANTUM;
-	*out_size = 0;
 
-	type = in_buffer[in_buffer_position++];
+	*out_size = 0;
+	*out_buffer = malloc(BLOCK_QUANTUM);
+	if (*out_buffer == NULL)
+	{
+		return EOS_MF;
+	}
+	buffer_size = BLOCK_QUANTUM;
+	(*out_buffer)[0] = '\0';
+
+	in_buffer_position = 0;
 
 	/* Output S1 records (data) */
-	while ((type != POSTAMBLE) && (in_buffer_position < in_size))
+	while (in_buffer_position < in_size)
 	{
 		int i;
 		u_char buffer[32];
+
+		type = in_buffer[in_buffer_position];
+		if (type == POSTAMBLE)
+		{
+			break;
+		}
+		if (type != PREAMBLE)
+		{
+			fprintf(stderr,
+				"S-record encode: $%02X at offset %d is not a block or a postamble\n",
+				type, in_buffer_position);
+			return EOS_IA;
+		}
+		if (in_size - in_buffer_position < 5)
+		{
+			fprintf(stderr,
+				"S-record encode: the block header at offset %d is cut short\n",
+				in_buffer_position);
+			return EOS_IA;
+		}
+		in_buffer_position++;
 
 		length = in_buffer[in_buffer_position++] << 8;
 		length += in_buffer[in_buffer_position++];
 		address = in_buffer[in_buffer_position++] << 8;
 		address += in_buffer[in_buffer_position++];
+
+		if (length > in_size - in_buffer_position)
+		{
+			fprintf(stderr,
+				"S-record encode: the block at offset %d says it is %d bytes, but only %d are left\n",
+				in_buffer_position - 5, length,
+				in_size - in_buffer_position);
+			return EOS_IA;
+		}
 
 		while (length > 0)
 		{
@@ -90,7 +113,7 @@ error_code _decb_srec_encode(unsigned char *in_buffer, int in_size,
 			if ((ec =
 			     _decb_buffer_sprintf(out_size, out_buffer,
 						  &buffer_size, "%4.4X",
-						  address)) != 0)
+						  address & 0xffff)) != 0)
 				return ec;
 
 			for (i = 0; i < count; i++)
@@ -113,15 +136,23 @@ error_code _decb_srec_encode(unsigned char *in_buffer, int in_size,
 
 			address += count;
 		}
-
-		type = in_buffer[in_buffer_position++];
 	}
 
 	/* Output S9 record (execution address) */
 
-	if (type == POSTAMBLE)
+	if (in_buffer_position < in_size)
 	{
 		int postvar = 0;
+
+		if (in_size - in_buffer_position < 5)
+		{
+			fprintf(stderr,
+				"S-record encode: the postamble at offset %d is cut short\n",
+				in_buffer_position);
+			return EOS_IA;
+		}
+		in_buffer_position++;
+
 		checksum = 0xff;
 		count = 0;
 		postvar = in_buffer[in_buffer_position++] << 8;
@@ -159,6 +190,15 @@ error_code _decb_srec_encode_sr(unsigned char *in_buffer, int in_size,
 	error_code ec = 0;
 	u_char *newbuffer;
 
+	/* A block's length is 16 bits. */
+	if (in_size < 0 || in_size > 0xffff)
+	{
+		fprintf(stderr,
+			"_decb_srec_encode_sr: %d bytes is too long for one block\n",
+			in_size);
+		return EOS_IA;
+	}
+
 	/* Convert single record file into a single segment multiple record file */
 
 	newbuffer = malloc(in_size + 10);
@@ -167,7 +207,7 @@ error_code _decb_srec_encode_sr(unsigned char *in_buffer, int in_size,
 	{
 		fprintf(stderr,
 			"_decb_srec_encode_sr: memory allocation failed\n");
-		return -1;
+		return EOS_MF;
 	}
 
 	newbuffer[0] = PREAMBLE;
@@ -190,170 +230,248 @@ error_code _decb_srec_encode_sr(unsigned char *in_buffer, int in_size,
 	return ec;
 }
 
+
+/* One S-record: its type, and the bytes after its count (the address, the
+   data and the checksum). */
+typedef struct
+{
+	int type;
+	int count;
+	u_char bytes[255];
+	int line;
+} srec_record;
+
+
+static int hex_value(u_char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+
+	return -1;
+}
+
+
+static int hex_byte(const u_char *in_buffer, int in_size, int position)
+{
+	int high, low;
+
+	if (position + 1 >= in_size)
+		return -1;
+	high = hex_value(in_buffer[position]);
+	low = hex_value(in_buffer[position + 1]);
+	if (high < 0 || low < 0)
+		return -1;
+
+	return (high << 4) | low;
+}
+
+
+/* Read the next record from *position, skipping blank lines.  The result is
+   1 for a record, 0 at the end of the text, or an error code (negated). */
+static int srec_next(const u_char *in_buffer, int in_size, int *position,
+		     int *line, srec_record *record)
+{
+	int i, value, sum;
+
+	/* Skip blank space and the ends of lines. */
+	while (*position < in_size && (isspace(in_buffer[*position]) || in_buffer[*position] == 0x1A))
+	{
+		if (in_buffer[*position] == '\n')
+			(*line)++;
+		(*position)++;
+	}
+	if (*position >= in_size)
+		return 0;
+
+	record->line = *line;
+	if ((in_buffer[*position] != 'S' && in_buffer[*position] != 's')
+	    || *position + 1 >= in_size || !isdigit(in_buffer[*position + 1]))
+	{
+		fprintf(stderr, "S-record line %d: not an S-record\n", *line);
+		return -EOS_IA;
+	}
+	record->type = in_buffer[*position + 1] - '0';
+	*position += 2;
+
+	record->count = hex_byte(in_buffer, in_size, *position);
+	if (record->count < 0)
+	{
+		fprintf(stderr, "S-record line %d: no byte count\n", *line);
+		return -EOS_IA;
+	}
+	*position += 2;
+	sum = record->count;
+
+	for (i = 0; i < record->count; i++)
+	{
+		value = hex_byte(in_buffer, in_size, *position);
+		if (value < 0)
+		{
+			fprintf(stderr,
+				"S-record line %d: it has fewer bytes than its count of %d\n",
+				*line, record->count);
+			return -EOS_IA;
+		}
+		record->bytes[i] = (u_char) value;
+		sum += value;
+		*position += 2;
+	}
+
+	/* The line must end here. */
+	if (*position < in_size && !isspace(in_buffer[*position]) && in_buffer[*position] != 0x1A)
+	{
+		fprintf(stderr,
+			"S-record line %d: it has more than its count of %d bytes\n",
+			*line, record->count);
+		return -EOS_IA;
+	}
+
+	if ((sum & 0xff) != 0xff)
+	{
+		fprintf(stderr, "S-record line %d: bad checksum\n", *line);
+		return -EOS_CRC;
+	}
+
+	switch (record->type)
+	{
+	case 0:
+	case 5:
+	case 6:
+		break;
+
+	case 1:
+	case 9:
+		/* An address and a checksum, at least. */
+		if (record->count < 3)
+		{
+			fprintf(stderr,
+				"S-record line %d: a count of %d is too short for an S%d record\n",
+				*line, record->count, record->type);
+			return -EOS_IA;
+		}
+		break;
+
+	case 2:
+	case 3:
+	case 7:
+	case 8:
+		fprintf(stderr,
+			"S-record line %d: S%d records have addresses wider than 16 bits\n",
+			*line, record->type);
+		return -EOS_IA;
+
+	default:
+		fprintf(stderr, "S-record line %d: S%d is not a record type\n",
+			*line, record->type);
+		return -EOS_IA;
+	}
+
+	return 1;
+}
+
+
 /* Input: S-Record text file
    Output: Segmented binary machine language file
+
+   Each S1 record becomes a block, and the S9 record the postamble; with no
+   S9 record, the first S1 record's address is the exec address.  S0, S5
+   and S6 records are skipped, and anything after S9 is ignored.  A line that
+   isn't an S-record, a bad checksum, or no S1 record at all is an error.
 */
 
 error_code _decb_srec_decode(unsigned char *in_buffer, int in_size,
 			     u_char ** out_buffer, u_int * out_size)
 {
-	error_code ec = 0;
-	int in_buffer_position, out_buffer_position;
-	int type, count, address, checksum;
-	int start_address = -1;
+	srec_record record;
+	int pass, position, line, result;
+	int start_address = -1, exec_address = -1;
+	u_int out_position = 0;
 
-	/* Preflight S Record to determine output buffer size */
-
+	*out_buffer = NULL;
 	*out_size = 0;
-	in_buffer_position = 0;
 
-	while (in_buffer_position < in_size)
+	/* The first pass checks the records and sizes the binary, the second
+	   writes it. */
+	for (pass = 0; pass < 2; pass++)
 	{
-		/* Skip past new lines and carrage returns */
-		while ((in_buffer[in_buffer_position] == '\n')
-		       || (in_buffer[in_buffer_position] == '\r'))
+		position = 0;
+		line = 1;
+		out_position = 0;
+
+		while ((result = srec_next(in_buffer, in_size, &position, &line, &record)) == 1)
 		{
-			in_buffer_position++;
+			int address;
 
-			if (in_buffer_position > in_size)
-				break;
-		}
-
-		if (in_buffer_position > in_size)
-			continue;
-
-		/* Skip past 'S' at start of line */
-		in_buffer_position++;
-
-		type = digittoint(in_buffer[in_buffer_position++]);
-
-		count = digittoint(in_buffer[in_buffer_position++]);
-		count <<= 4;
-		count += digittoint(in_buffer[in_buffer_position++]);
-
-		if (type == 1)
-			*out_size += 5 + (count - 3);
-		else if (type == 9)
-			break;
-
-		in_buffer_position += count * 2;
-	}
-
-	if (*out_size == 0)
-	{
-		*out_buffer = NULL;
-		fprintf(stderr,
-			"_decb_srec_decode: zero size binary file.\n");
-		return -1;
-	}
-
-	*out_size += 5;		/* Postamble block */
-
-	*out_buffer = malloc(*out_size);
-
-	if (*out_buffer == NULL)
-	{
-		fprintf(stderr,
-			"_decb_srec_decode: memory allocation failed.\n");
-		return -1;
-	}
-
-	/* Build multiple segement binary file */
-
-	in_buffer_position = 0;
-	out_buffer_position = 0;
-
-	while (in_buffer_position < in_size)
-	{
-		/* Skip past new lines and carrage returns */
-		while ((in_buffer[in_buffer_position] == '\n')
-		       || (in_buffer[in_buffer_position] == '\r'))
-		{
-			in_buffer_position++;
-
-			if (in_buffer_position > in_size)
-				break;
-		}
-
-		if (in_buffer_position > in_size)
-			continue;
-
-		/* Skip past 'S' at start of line */
-		in_buffer_position++;
-
-		type = digittoint(in_buffer[in_buffer_position++]);
-
-		count = digittoint(in_buffer[in_buffer_position++]);
-		count <<= 4;
-		count += digittoint(in_buffer[in_buffer_position++]);
-
-		address = digittoint(in_buffer[in_buffer_position++]);
-		address <<= 4;
-		address += digittoint(in_buffer[in_buffer_position++]);
-		address <<= 4;
-		address += digittoint(in_buffer[in_buffer_position++]);
-		address <<= 4;
-		address += digittoint(in_buffer[in_buffer_position++]);
-
-		/* Record first address, in case there is no S9 record */
-		if (start_address == -1)
-			start_address = address;
-
-		if (type == 1)
-		{
-			int i;
-
-			(*out_buffer)[out_buffer_position++] = PREAMBLE;
-			(*out_buffer)[out_buffer_position++] =
-				((count - 3) >> 8) & 0xff;
-			(*out_buffer)[out_buffer_position++] =
-				((count - 3) >> 0) & 0xff;
-			(*out_buffer)[out_buffer_position++] =
-				((address) >> 8) & 0xff;
-			(*out_buffer)[out_buffer_position++] =
-				((address) >> 0) & 0xff;
-
-			for (i = 0; i < count - 3; i++)
+			if (record.type != 1 && record.type != 9)
 			{
-				u_char byte;
+				continue;
+			}
+			address = (record.bytes[0] << 8) | record.bytes[1];
 
-				byte = digittoint(in_buffer
-						  [in_buffer_position++]);
-				byte <<= 4;
-				byte += digittoint(in_buffer
-						   [in_buffer_position++]);
-
-				(*out_buffer)[out_buffer_position++] = byte;
+			if (record.type == 9)
+			{
+				exec_address = address;
+				break;
 			}
 
+			if (start_address == -1)
+				start_address = address;
+
+			if (pass == 1)
+			{
+				u_char *out = *out_buffer + out_position;
+
+				out[0] = PREAMBLE;
+				out[1] = 0;
+				out[2] = (u_char) (record.count - 3);
+				out[3] = (u_char) (address >> 8);
+				out[4] = (u_char) address;
+				memcpy(out + 5, record.bytes + 2, record.count - 3);
+			}
+			out_position += 5 + (record.count - 3);
 		}
-		else if (type == 9)
+
+		if (result < 0)
 		{
-			(*out_buffer)[out_buffer_position++] = POSTAMBLE;
-			(*out_buffer)[out_buffer_position++] = 0;
-			(*out_buffer)[out_buffer_position++] = 0;
-			(*out_buffer)[out_buffer_position++] =
-				((address) >> 8) & 0xff;
-			(*out_buffer)[out_buffer_position++] =
-				((address) >> 0) & 0xff;
-			return ec;
+			free(*out_buffer);
+			*out_buffer = NULL;
+			*out_size = 0;
+			return -result;
 		}
-		else
-			out_buffer_position += count * 2;
 
-		checksum = digittoint(in_buffer[in_buffer_position++]);
-		checksum <<= 4;
-		checksum += digittoint(in_buffer[in_buffer_position++]);
+		if (pass == 0)
+		{
+			if (out_position == 0)
+			{
+				fprintf(stderr,
+					"_decb_srec_decode: no S1 records, so no binary.\n");
+				return EOS_IA;
+			}
 
-		/* TODO check checksum */
-		(void) checksum;
+			*out_size = out_position + 5;	/* and the postamble */
+			*out_buffer = malloc(*out_size);
+			if (*out_buffer == NULL)
+			{
+				fprintf(stderr,
+					"_decb_srec_decode: memory allocation failed.\n");
+				*out_size = 0;
+				return EOS_MF;
+			}
+		}
 	}
 
-	(*out_buffer)[out_buffer_position++] = POSTAMBLE;
-	(*out_buffer)[out_buffer_position++] = 0;
-	(*out_buffer)[out_buffer_position++] = 0;
-	(*out_buffer)[out_buffer_position++] = ((start_address) >> 8) & 0xff;
-	(*out_buffer)[out_buffer_position++] = ((start_address) >> 0) & 0xff;
+	if (exec_address == -1)
+		exec_address = start_address;
 
-	return ec;
+	(*out_buffer)[out_position++] = POSTAMBLE;
+	(*out_buffer)[out_position++] = 0;
+	(*out_buffer)[out_position++] = 0;
+	(*out_buffer)[out_position++] = (exec_address >> 8) & 0xff;
+	(*out_buffer)[out_position++] = (exec_address >> 0) & 0xff;
+
+	return 0;
 }
