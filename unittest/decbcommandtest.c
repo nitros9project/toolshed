@@ -1707,9 +1707,10 @@ void test_decb_command_copy_long_target()
 
 	remove(COPY_IMAGE);
 	ASSERT_EC(0, _decb_dskini(COPY_IMAGE, 35, NULL, 1, 256, 0));
+	/* The name is checked before the file is opened, so it needn't exist,
+	   which Windows wouldn't allow with a name this long. */
 	memset(name, 'n', sizeof(name) - 1);
 	name[sizeof(name) - 1] = '\0';
-	write_native_raw(name, (const unsigned char *)"x", 1);
 	write_native_raw("tca.txt", (const unsigned char *)"one", 3);
 
 	/* Into an image, and into an HDB-DOS drive of one. */
@@ -1723,7 +1724,6 @@ void test_decb_command_copy_long_target()
 	status = run_command_timed(command, 10, dir_output, sizeof(dir_output));
 	ASSERT_EQUALS(EOS_BPNAM, status);
 
-	remove(name);
 	remove("tca.txt");
 	remove(COPY_IMAGE);
 }
@@ -1853,10 +1853,14 @@ void test_decb_command_copy_disk_full()
 /* Run reveal, and check its status and that it says something. */
 static void reveal_says(const char *arguments, int expected, const char *text)
 {
-	char output[4096];
-	int status;
+	char command[512];
+	static char output[4096];
+	int length, status;
 
-	status = reveal_command(arguments, output, sizeof(output));
+	length = snprintf(command, sizeof(command), "../decb/decb reveal %s", arguments);
+	ASSERT("the command fits", length > 0 && (size_t)length < sizeof(command));
+	status = run_command_timed(command, 10, output, sizeof(output));
+	test_text_output(output);
 	if (status != expected || strstr(output, text) == NULL)
 	{
 		fprintf(stderr, "reveal %s said:\n%s", arguments, output);
