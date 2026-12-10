@@ -32,7 +32,7 @@ error_code _decb_binconcat(unsigned char *in_buffer, int in_size,
 	if (buffer == NULL)
 	{
 		fprintf(stderr, "_decb_binconcat: Out of memory\n");
-		return -1;
+		return EOS_MF;
 	}
 
 	/* Mark all addresses as unused */
@@ -40,24 +40,68 @@ error_code _decb_binconcat(unsigned char *in_buffer, int in_size,
 	for (i = 0; i < 65536; i++)
 		buffer[i] = -1;
 
-	/* Unpack BIN file into pseudo RAM space */
+	/* Unpack BIN file into pseudo RAM space.  Every block and the
+	   postamble must be whole, and nothing else is a LOADM file. */
 	in_pos = 0;
-	type = in_buffer[in_pos++];
 
-	while ((type != POSTAMBLE) && (in_pos < in_size))
+	while (1)
 	{
+		if (in_pos >= in_size)
+		{
+			fprintf(stderr, "_decb_binconcat: there is no postamble\n");
+			free(buffer);
+			return EOS_IA;
+		}
+
+		type = in_buffer[in_pos];
+		if (type == POSTAMBLE)
+		{
+			break;
+		}
+		if (type != PREAMBLE)
+		{
+			fprintf(stderr,
+				"_decb_binconcat: $%02X at offset %d is not a block or a postamble\n",
+				type, in_pos);
+			free(buffer);
+			return EOS_IA;
+		}
+		if (in_size - in_pos < 5)
+		{
+			fprintf(stderr,
+				"_decb_binconcat: the block header at offset %d is cut short\n",
+				in_pos);
+			free(buffer);
+			return EOS_IA;
+		}
+		in_pos++;
+
 		length = in_buffer[in_pos++] << 8;
 		length += in_buffer[in_pos++];
 		address = in_buffer[in_pos++] << 8;
 		address += in_buffer[in_pos++];
 
-		//fprintf( stderr, "preamble: address 0x%4.4x, length 0x%4.4x\n", address, length );
+		if (length > in_size - in_pos)
+		{
+			fprintf(stderr,
+				"_decb_binconcat: the block at offset %d says it is %d bytes, but only %d are left\n",
+				in_pos - 5, length, in_size - in_pos);
+			free(buffer);
+			return EOS_IA;
+		}
 
 		for (i = 0; i < length; i++)
 			buffer[(address + i) & 0xffff] = in_buffer[in_pos++];
-
-		type = in_buffer[in_pos++];
 	}
+
+	if (in_size - in_pos < 5)
+	{
+		fprintf(stderr, "_decb_binconcat: the postamble at offset %d is cut short\n",
+			in_pos);
+		free(buffer);
+		return EOS_IA;
+	}
+	in_pos++;
 
 	length = in_buffer[in_pos++] << 8;
 	length += in_buffer[in_pos++];
@@ -108,8 +152,8 @@ error_code _decb_binconcat(unsigned char *in_buffer, int in_size,
 
 	if (*out_buffer == NULL)
 	{
-		//fprintf( stderr, "_decb_binconcat: Out of memory\n" );
-		return -1;
+		free(buffer);
+		return EOS_MF;
 	}
 
 	out_pos = 0;
@@ -173,7 +217,9 @@ error_code _decb_binconcat(unsigned char *in_buffer, int in_size,
 		fprintf(stderr,
 			"_decb_binconcat: out_pos (%d) != *out_size (%d)\n",
 			out_pos, *out_size);
-		return -1;
+		free(*out_buffer);
+		*out_buffer = NULL;
+		return EOS_IA;
 	}
 
 	return 0;

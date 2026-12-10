@@ -1141,6 +1141,8 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 
 The copy command will create an exact copy of a file on either a Disk BASIC disk image or on the host file system. The -l option performs end of line translation when copying between the host file system and the Disk BASIC disk image. You should only use the -l option on text files, not binary files. If a file already exists on the destination disk image or file system, an error will be returned. If you want to force the copy, use the -r option.
 
+With two or more source files, the target must be a directory, a Disk BASIC image (`decb.dsk,`) or an HDB-DOS drive of one (`hdb.dsk,:3`); each file keeps its name there. With -c, a file that isn't a machine-language program, or whose blocks or postamble are cut short, is refused. A file that can't be converted, or that doesn't fit on the disk, is an error and leaves no file behind.
+
 #### Examples
 
 Copying a file from a Disk BASIC disk image to the host:
@@ -1196,7 +1198,7 @@ The dsave command copies each file from a disk or directory to another.
 
 dsave runs `decb copy` to do the copying, and by default the shell finds `decb` as it would any command. `-b=size` is accepted and ignored, since decb copy has no buffer size. Use -x to name the one to use, such as the one you just built. Without -e it only shows the commands. If a command fails, dsave stops and exits with its status.
 
-Disk BASIC has no directories, so a source directory that holds one is refused when dsave reaches it.
+Disk BASIC has no directories, so a source directory that holds one is refused when dsave reaches it. A Disk BASIC target needs its comma (`decb.dsk,`); a target that is a file without one is refused, since the copies would go to a folder of that name.
 
 ---
 
