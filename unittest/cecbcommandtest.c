@@ -936,6 +936,53 @@ void test_cecb_command_copy_srec_errors()
 	remove("cecb_srec.s19");
 }
 
+/* dir lists several tapes in order, and stops at one it cannot open, having
+   listed the ones before it. */
+void test_cecb_command_dir_several_tapes()
+{
+	FILE *file;
+	int status;
+	char *first, *second;
+
+	file = fopen("cecb_dirs_source", "wb");
+	ASSERT("create the source", file != NULL);
+	fputs("hello\n", file);
+	fclose(file);
+	remove("cecb_dirs_one.cas");
+	remove("cecb_dirs_two.cas");
+	remove("cecb_dirs_missing.cas");
+	ASSERT_EQUALS(0, system("../cecb/cecb bulkerase cecb_dirs_one.cas > /dev/null 2>&1"));
+	ASSERT_EQUALS(0, system("../cecb/cecb bulkerase cecb_dirs_two.cas > /dev/null 2>&1"));
+	ASSERT_EQUALS(0, system("../cecb/cecb copy -2b cecb_dirs_source cecb_dirs_one.cas,AAA > /dev/null 2>&1"));
+	ASSERT_EQUALS(0, system("../cecb/cecb copy -2b cecb_dirs_source cecb_dirs_one.cas,BBB > /dev/null 2>&1"));
+	ASSERT_EQUALS(0, system("../cecb/cecb copy -1a cecb_dirs_source cecb_dirs_two.cas,CCC > /dev/null 2>&1"));
+
+	status = run_command_timed("../cecb/cecb dir cecb_dirs_one.cas cecb_dirs_two.cas", 20, cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(0, status);
+	first = strstr(cecb_dir_output, "Directory of: cecb_dirs_one.cas\n");
+	second = strstr(cecb_dir_output, "Directory of: cecb_dirs_two.cas\n");
+	ASSERT("both tapes, in order", first != NULL && second != NULL && first < second);
+	ASSERT("the first tape's files",
+	       strstr(cecb_dir_output, "  AAA      2 ($02) B ($00)\n  BBB      2 ($02) B ($00)\n") != NULL &&
+	       strstr(cecb_dir_output, "BBB") < second);
+	ASSERT("the second tape's file", strstr(cecb_dir_output, "  CCC      1 ($01) A ($ff)\n") > second);
+
+	status = run_command_timed("../cecb/cecb dir cecb_dirs_one.cas cecb_dirs_missing.cas cecb_dirs_two.cas", 20,
+				   cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT("a missing tape fails", status > 0);
+	ASSERT("the tape before is listed", strstr(cecb_dir_output, "Directory of: cecb_dirs_one.cas\n") != NULL);
+	ASSERT("the missing tape is named", strstr(cecb_dir_output, "'cecb_dirs_missing.cas'") != NULL);
+	ASSERT("the tape after is not", strstr(cecb_dir_output, "cecb_dirs_two.cas") == NULL);
+
+	status = run_command_timed("../cecb/cecb dir", 20, cecb_dir_output, sizeof(cecb_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("no tape shows the syntax", strstr(cecb_dir_output, "Syntax: dir") != NULL);
+
+	remove("cecb_dirs_one.cas");
+	remove("cecb_dirs_two.cas");
+	remove("cecb_dirs_source");
+}
+
 int main()
 {
 	RUN(test_cecb_command_copy_basic_data);
@@ -954,6 +1001,7 @@ int main()
 	RUN(test_cecb_command_exit_status);
 	RUN(test_cecb_command_copy_srec);
 	RUN(test_cecb_command_copy_srec_errors);
+	RUN(test_cecb_command_dir_several_tapes);
 
 	return TEST_REPORT();
 }

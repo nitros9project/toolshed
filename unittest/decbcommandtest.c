@@ -2115,6 +2115,57 @@ void test_decb_command_dsave_errors()
 	remove(DSAVE_IMAGE);
 }
 
+/* kill finds names in any case, deletes each file it is given and frees its
+   granules, and stops at the first file it cannot delete. */
+void test_decb_command_kill_files()
+{
+	int status;
+
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, system("../decb/decb dskini " DECB_DIR_IMAGE " > /dev/null 2>&1"));
+	write_native_bytes(DECB_DIR_NATIVE, 5000);
+	ASSERT_EC(0, system("../decb/decb copy -2b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",ONE.BIN > /dev/null 2>&1"));
+	ASSERT_EC(0, system("../decb/decb copy -2b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",TWO.BIN > /dev/null 2>&1"));
+	ASSERT_EC(0, system("../decb/decb copy -2b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",THREE.BIN > /dev/null 2>&1"));
+
+	status = run_command_timed("../decb/decb free " DECB_DIR_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("three files use nine granules", strstr(dir_output, "Free granules: 59 ") != NULL);
+
+	status = run_command_timed("../decb/decb kill " DECB_DIR_IMAGE ",one.bin", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../decb/decb kill " DECB_DIR_IMAGE ",TWO.BIN " DECB_DIR_IMAGE ",MISSING.BIN " DECB_DIR_IMAGE ",THREE.BIN",
+				   10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT("the missing file is named", strstr(dir_output, "MISSING.BIN") != NULL);
+
+	status = run_command_timed("../decb/decb dir " DECB_DIR_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("ONE is gone", strstr(dir_output, "ONE") == NULL);
+	ASSERT("TWO, before the missing file, is gone", strstr(dir_output, "TWO") == NULL);
+	ASSERT("THREE, after it, is kept", strstr(dir_output, "THREE    BIN  2  B  3\n") != NULL);
+	status = run_command_timed("../decb/decb free " DECB_DIR_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("their granules are free", strstr(dir_output, "Free granules: 65 ") != NULL);
+
+	status = run_command_timed("../decb/decb kill " DECB_DIR_IMAGE ",ONE.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	status = run_command_timed("../decb/decb kill -x " DECB_DIR_IMAGE ",THREE.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	status = run_command_timed("../decb/decb kill", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("no file shows the syntax", strstr(dir_output, "Syntax: kill") != NULL);
+
+	status = run_command_timed("../decb/decb kill " DECB_DIR_IMAGE ",THREE.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../decb/decb free " DECB_DIR_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the disk is empty again", strstr(dir_output, "Free granules: 68 ") != NULL);
+
+	remove(DECB_DIR_IMAGE);
+	remove(DECB_DIR_NATIVE);
+}
+
 int main()
 {
 	remove("test.dsk");
@@ -2165,5 +2216,6 @@ int main()
 	RUN(test_decb_reveal_errors);
 	RUN(test_decb_command_dsave_options);
 	RUN(test_decb_command_dsave_errors);
+	RUN(test_decb_command_kill_files);
 	return TEST_REPORT();
 }

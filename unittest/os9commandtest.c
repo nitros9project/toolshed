@@ -3574,6 +3574,152 @@ void test_os9_dcheck_errors()
 	remove(DCHECK_IMAGE);
 }
 
+#define OS9_RENAME_IMAGE "test_os9_rename.dsk"
+
+/* Write a small file onto an OS-9 image. */
+static void os9_small_file(const char *pathlist)
+{
+	os9_path_id path;
+	u_int size = 6;
+
+	ASSERT_EC(0, _os9_create(&path, (char *) pathlist, FAM_WRITE, FAP_READ | FAP_WRITE));
+	ASSERT_EC(0, _os9_write(path, "hello\r", &size));
+	ASSERT_EC(0, _os9_close(path));
+}
+
+/* rename gives a file or directory a new name, refuses a name already used
+   in any case, and leaves the file as it was when it refuses. */
+void test_os9_rename_command()
+{
+	int status;
+	FILE *fp;
+
+	remove(OS9_RENAME_IMAGE);
+	ASSERT_EC(0, system("../os9/os9 format -q " OS9_RENAME_IMAGE " > /dev/null 2>&1"));
+	os9_small_file(OS9_RENAME_IMAGE ",FIRST");
+	os9_small_file(OS9_RENAME_IMAGE ",SECOND");
+	ASSERT_EC(0, _os9_makdir(OS9_RENAME_IMAGE ",SUBDIR"));
+	os9_small_file(OS9_RENAME_IMAGE ",SUBDIR/INSIDE");
+
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST SECOND", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_FAE, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST second", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_FAE, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST SUBDIR", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_FAE, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",MISSING THIRD", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST bad/name", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST .", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	status = run_command_timed("../os9/os9 rename -x " OS9_RENAME_IMAGE ",FIRST THIRD", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+
+	status = run_command_timed("../os9/os9 dir " OS9_RENAME_IMAGE, 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("refusals left FIRST", strstr(os9_dir_output, "FIRST") != NULL);
+	ASSERT("refusals made no THIRD", strstr(os9_dir_output, "THIRD") == NULL);
+
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST third", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",SUBDIR NEWDIR", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 dir " OS9_RENAME_IMAGE, 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the file has its new name", strstr(os9_dir_output, "third") != NULL);
+	ASSERT("and not its old one", strstr(os9_dir_output, "FIRST") == NULL);
+	ASSERT("the directory has its new name", strstr(os9_dir_output, "NEWDIR") != NULL);
+	ASSERT("and not its old one", strstr(os9_dir_output, "SUBDIR") == NULL);
+	status = run_command_timed("../os9/os9 list " OS9_RENAME_IMAGE ",third " OS9_RENAME_IMAGE ",NEWDIR/INSIDE", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(0, strcmp("hello\nhello\n", os9_dir_output));
+
+	/* A path with no image renames a host file. */
+	remove("test_os9_rename_native.txt");
+	remove("test_os9_rename_moved.txt");
+	fp = fopen("test_os9_rename_native.txt", "wb");
+	ASSERT("create a host file", fp != NULL);
+	fclose(fp);
+	status = run_command_timed("../os9/os9 rename test_os9_rename_native.txt test_os9_rename_moved.txt", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	fp = fopen("test_os9_rename_moved.txt", "rb");
+	ASSERT("the host file has its new name", fp != NULL);
+	if (fp != NULL)
+	{
+		fclose(fp);
+	}
+	remove("test_os9_rename_moved.txt");
+	remove(OS9_RENAME_IMAGE);
+}
+
+#define OS9_DELDIR_IMAGE "test_os9_deldir.dsk"
+
+/* Run deldir with options, answering its question with answers, and set
+   kept to whether DOOMED is still on the image afterwards. */
+static void run_deldir(const char *answers, const char *options, int *status, int *kept)
+{
+	char command[512];
+	int written;
+	long got;
+
+	*status = -1;
+	*kept = -1;
+	remove(OS9_DELDIR_IMAGE);
+	ASSERT_EC(0, system("../os9/os9 format -q " OS9_DELDIR_IMAGE " > /dev/null 2>&1"));
+	ASSERT_EC(0, _os9_makdir(OS9_DELDIR_IMAGE ",DOOMED"));
+	os9_small_file(OS9_DELDIR_IMAGE ",DOOMED/CONTENTS");
+
+	written = snprintf(command, sizeof(command), "printf '%s' | ../os9/os9 deldir %s " OS9_DELDIR_IMAGE ",DOOMED", answers, options);
+	ASSERT("the command fits", written > 0 && (size_t) written < sizeof(command));
+	*status = run_command_timed(command, 10, os9_dir_output, sizeof(os9_dir_output));
+
+	ASSERT_EC(0, system("../os9/os9 dir " OS9_DELDIR_IMAGE " > test_os9_deldir.txt 2>&1"));
+	got = read_file("test_os9_deldir.txt", (u_char *) command, sizeof(command) - 1);
+	ASSERT("read the listing", got >= 0);
+	command[got < 0 ? 0 : got] = '\0';
+	remove("test_os9_deldir.txt");
+
+	*kept = strstr(command, "DOOMED") != NULL;
+}
+
+/* deldir asks before it deletes, and deletes only when told to. With no
+   answer left to read it quits: it used to delete the directory, or after a
+   listing ask again forever, and a long answer overflowed its buffer. */
+void test_os9_deldir_asks()
+{
+	int status, kept;
+	char long_answer[300];
+	char input[400];
+	int written;
+
+	run_deldir("", "", &status, &kept);
+	ASSERT("no answer keeps the directory", kept == 1 && status == 0);
+	run_deldir("q\\n", "", &status, &kept);
+	ASSERT("quit keeps the directory", kept == 1 && status == 0);
+	run_deldir("l\\n", "", &status, &kept);
+	ASSERT("list then no answer keeps the directory", kept == 1 && status == 0);
+	ASSERT("it was listed", strstr(os9_dir_output, "CONTENTS") != NULL);
+	run_deldir("x\\nq\\n", "", &status, &kept);
+	ASSERT("an unknown answer asks again", kept == 1 && status == 0);
+
+	memset(long_answer, 'x', sizeof(long_answer) - 1);
+	long_answer[sizeof(long_answer) - 1] = '\0';
+	written = snprintf(input, sizeof(input), "%s\\nq\\n", long_answer);
+	ASSERT("the input fits", written > 0 && (size_t) written < sizeof(input));
+	run_deldir(input, "", &status, &kept);
+	ASSERT("a long answer keeps the directory", kept == 1 && status == 0);
+
+	run_deldir("d\\n", "", &status, &kept);
+	ASSERT("delete deletes it", kept == 0 && status == 0);
+	run_deldir("", "-q", &status, &kept);
+	ASSERT("so does -q, without asking", kept == 0 && status == 0);
+
+	remove(OS9_DELDIR_IMAGE);
+}
+
 int main()
 {
 	remove("test.dsk");
@@ -3650,5 +3796,7 @@ int main()
 	RUN(test_os9_dcheck_short_image);
 	RUN(test_os9_dcheck_unended_names);
 	RUN(test_os9_dcheck_errors);
+	RUN(test_os9_rename_command);
+	RUN(test_os9_deldir_asks);
 	return TEST_REPORT();
 }

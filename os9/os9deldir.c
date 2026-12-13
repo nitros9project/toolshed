@@ -98,7 +98,8 @@ int os9deldir(int argc, char *argv[])
 
 static int do_deldir(char **argv, char *path, int interaction)
 {
-	char c[10];
+	char line[80];
+	char answer;
 
 	if (interaction == 0)
 	{
@@ -106,35 +107,53 @@ static int do_deldir(char **argv, char *path, int interaction)
 		{
 			printf("\nDeleting directory: %s\n", path);
 			printf("List directory, delete directory, or quit? (l/d/q) ");
+			fflush(stdout);
 
-			if (scanf("%s", c) > 0)
+			/* With no answer left to read, quit: deleting a directory
+			   nobody agreed to delete loses its files, and asking again
+			   would never end. A line is read whole, so a long answer
+			   can neither overflow nor be taken for several answers. */
+			if (fgets(line, sizeof(line), stdin) == NULL)
 			{
-				switch (c[0])
+				putchar('\n');
+				return 1;
+			}
+			if (strchr(line, '\n') == NULL)
+			{
+				int ch;
+
+				while ((ch = getchar()) != '\n' && ch != EOF)
 				{
-				case 'l':
-					{
-						char *argv[3];
-						argv[0] = "dir";
-						argv[1] = path;
-						argv[2] = NULL;
-
-						os9dir(2, argv);
-					}
-					break;
-
-				case 'd':
-					break;
-
-				case 'q':
-					return 1;
-
-				default:
-					c[0] = 'l';	/* Force the user to type l, d, or q */
-					break;
 				}
 			}
+
+			answer = line[0];
+
+			switch (answer)
+			{
+			case 'l':
+				{
+					char *argv[3];
+					argv[0] = "dir";
+					argv[1] = path;
+					argv[2] = NULL;
+
+					os9dir(2, argv);
+				}
+				break;
+
+			case 'd':
+				break;
+
+			case 'q':
+				return 1;
+
+			default:
+				answer = 'l';	/* Force the user to type l, d, or q */
+				break;
+			}
 		}
-		while (c[0] == 'l');
+		while (answer == 'l');
 	}
 
 	return _os9_delete_directory(path);
