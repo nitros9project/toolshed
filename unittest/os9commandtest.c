@@ -3720,6 +3720,53 @@ void test_os9_deldir_asks()
 	remove(OS9_DELDIR_IMAGE);
 }
 
+#define OS9_SDE_IMAGE "test_os9_sde.dsk"
+#define OS9_SDE_NATIVE "test_os9_sde.txt"
+
+/* Copy a host file onto a new image with the environment given, and get the
+   year its descriptor says it was last changed, since 1900. */
+static void copy_dated(const char *environment, int *year)
+{
+	char command[256];
+	int written;
+	os9_path_id path;
+	fd_stats stats;
+	FILE *fp;
+
+	*year = -1;
+	remove(OS9_SDE_IMAGE);
+	ASSERT_EC(0, system("../os9/os9 format -q " OS9_SDE_IMAGE " > /dev/null 2>&1"));
+	fp = fopen(OS9_SDE_NATIVE, "wb");
+	ASSERT("make the host file", fp != NULL);
+	fputs("dated\n", fp);
+	fclose(fp);
+	written = snprintf(command, sizeof(command), "env %s ../os9/os9 copy " OS9_SDE_NATIVE " " OS9_SDE_IMAGE ",DATED > /dev/null 2>&1", environment);
+	ASSERT("the command fits", written > 0 && (size_t) written < sizeof(command));
+	ASSERT_EC(0, system(command));
+	ASSERT_EC(0, _os9_open(&path, OS9_SDE_IMAGE ",DATED", FAM_READ));
+	ASSERT_EC(0, _os9_gs_fd(path, sizeof(stats), &stats));
+	_os9_close(path);
+	*year = stats.fd_dat[0];
+	remove(OS9_SDE_IMAGE);
+	remove(OS9_SDE_NATIVE);
+}
+
+/* SOURCE_DATE_EPOCH set to a time dates copies then. Set but empty, it is
+   ignored, as it is when unset; copies used to be dated 1 January 1970. */
+void test_os9_copy_source_date_epoch()
+{
+	int year;
+
+	copy_dated("SOURCE_DATE_EPOCH=1000000000", &year);
+	ASSERT_EQUALS(101, year);
+	copy_dated("SOURCE_DATE_EPOCH=", &year);
+	ASSERT("an empty value isn't 1970", year >= 100);
+	copy_dated("SOURCE_DATE_EPOCH=soon", &year);
+	ASSERT("nor is one that isn't a time", year >= 100);
+	copy_dated("-u SOURCE_DATE_EPOCH", &year);
+	ASSERT("unset, it is now", year >= 100);
+}
+
 int main()
 {
 	remove("test.dsk");
@@ -3798,5 +3845,6 @@ int main()
 	RUN(test_os9_dcheck_errors);
 	RUN(test_os9_rename_command);
 	RUN(test_os9_deldir_asks);
+	RUN(test_os9_copy_source_date_epoch);
 	return TEST_REPORT();
 }

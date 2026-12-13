@@ -147,11 +147,20 @@ error_code _native_open(native_path_id * path, char *pathlist, int mode)
 			return UnixToCoCoError(errno);
 		}
 
-		if (statbuf.st_mode & S_IFDIR)
+		if (S_ISDIR(statbuf.st_mode))
 		{
-			/* 1. Open as a directory. */
+			/* 1. Open as a directory. Its name is kept, as a
+			   file's is, so it can be asked about by name. */
 
 			(*path)->dirhandle = opendir(pathlist);
+			if ((*path)->dirhandle == NULL)
+			{
+				ec = UnixToCoCoError(errno);
+				term_pd(*path);
+				return ec;
+			}
+			strncpy((*path)->pathlist, pathlist, sizeof((*path)->pathlist) - 1);
+			(*path)->pathlist[sizeof((*path)->pathlist) - 1] = '\0';
 			ec = 0;
 		}
 		else

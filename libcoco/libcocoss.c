@@ -158,19 +158,14 @@ error_code _coco_ss_fd(coco_path_id path, coco_file_stat * statbuf)
 	{
 		time_t create_epoch, modify_epoch;
 		int use_sde = 0;
-		char *sde_env = getenv("SOURCE_DATE_EPOCH");
+		time_t sde_val;
 
 		/* 1. Parse SOURCE_DATE_EPOCH if present */
-		if (sde_env != NULL)
+		if (SourceDateEpoch(&sde_val))
 		{
-			char *endptr;
-			time_t sde_val = (time_t)strtoll(sde_env, &endptr, 10);
-			if (*endptr == '\0' && sde_val >= 0)
-			{
-				use_sde = 1;
-				create_epoch = sde_val;
-				modify_epoch = sde_val;
-			}
+			use_sde = 1;
+			create_epoch = sde_val;
+			modify_epoch = sde_val;
 		}
 
 		/* 2. Fall back to statbuf timestamps if SOURCE_DATE_EPOCH is not set */
