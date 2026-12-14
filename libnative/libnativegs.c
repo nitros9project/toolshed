@@ -79,13 +79,20 @@ error_code _native_gs_eof(native_path_id path)
 error_code _native_gs_fd(native_path_id path, struct stat *statbuf)
 {
 	error_code ec = 0;
+	int status;
 
 
-#if defined(__APPLE__) || defined(WIN32) || defined(sun) || defined(__CYGWIN__)
-	if (fstat(path->fd->_file, statbuf) < 0)
-#else
-	if (fstat(path->fd->_fileno, statbuf) < 0)
-#endif
+	/* A path opened as a directory has no file to ask, so ask by name. */
+	if (path->fd == NULL)
+	{
+		status = stat(path->pathlist, statbuf);
+	}
+	else
+	{
+		status = fstat(fileno(path->fd), statbuf);
+	}
+
+	if (status < 0)
 	{
 		ec = EOS_FNA;
 	}
@@ -128,19 +135,13 @@ error_code _native_gs_fd_pathlist(char *pathlist, struct stat *statbuf)
 
 error_code _native_gs_size(native_path_id path, u_int * size)
 {
-	error_code ec = 0;
+	error_code ec;
 	struct stat statbuf;
 
 
-#if defined(__APPLE__) || defined(WIN32) || defined(sun) || defined(__CYGWIN__)
-	if (fstat(path->fd->_file, &statbuf) < 0)
-#else
-	if (fstat(path->fd->_fileno, &statbuf) < 0)
-#endif
-	{
-		ec = EOS_FNA;
-	}
-	else
+	ec = _native_gs_fd(path, &statbuf);
+
+	if (ec == 0)
 	{
 		*size = statbuf.st_size;
 	}
@@ -183,11 +184,24 @@ error_code _native_gs_size_pathlist(char *pathlist, u_int * size)
 
 error_code _native_gs_pos(native_path_id path, u_int * pos)
 {
-	error_code ec = 0;
+	long where;
 
 
-	*pos = ftell(path->fd);
+	/* A directory has no position. */
+	if (path->fd == NULL)
+	{
+		return EOS_BMODE;
+	}
+
+	where = ftell(path->fd);
+
+	if (where < 0)
+	{
+		return EOS_SE;
+	}
+
+	*pos = (u_int) where;
 
 
-	return ec;
+	return 0;
 }
