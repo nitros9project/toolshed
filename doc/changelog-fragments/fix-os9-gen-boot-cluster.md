@@ -1,0 +1,1 @@
+* **`os9 gen` and clusters**: A kernel track that doesn't start on a cluster boundary, such as at LSN 612 with 8 sector clusters, had its first cluster left free in the allocation map, because gen rounded the track's start up to the next cluster. A file copied in later could overwrite the start of the track. gen now allocates every cluster the track touches. Found by Mark Murray.
