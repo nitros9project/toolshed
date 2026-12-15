@@ -11,10 +11,9 @@
 #include "libdiskimageint.h"
 
 #define DMK_HEADER_SIZE		16
-#define DMK_TRACK_HEADER_SIZE	128
+#define DMK_TRACK_HEADER_SIZE	DI_DMK_TRACK_HEADER_SIZE
 #define DMK_MAX_IDAMS		64
-#define DMK_MAX_TRACK_LENGTH	0x2940
-#define DMK_CREATE_TRACK_LENGTH	(DMK_TRACK_HEADER_SIZE + DI_MFM_TRACK_SIZE)
+#define DMK_MAX_TRACK_LENGTH	DISKIMAGE_DMK_TRACK_LENGTH_MAX
 #define DMK_FLAG_SINGLE_SIDED	0x10
 #define DMK_FLAG_SD_ONE_BYTE	0x40
 #define DMK_FLAG_IGNORE_DENSITY	0x80
@@ -155,17 +154,25 @@ static void parse_sector(di_track_id *entry, const u_char *track, int length, in
 }
 
 
+/* Tracks longer than DI_MFM_TRACK_SIZE carry on gap 4 to their end. */
 error_code di_dmk_create(FILE *fd, const di_layout *layout)
 {
 	u_char header[DMK_HEADER_SIZE] = {0};
-	u_char track[DMK_CREATE_TRACK_LENGTH];
+	u_char *track;
+	u_int length = layout->track_length;
 	int id_pos[DMK_MAX_IDAMS], data_pos[DMK_MAX_IDAMS];
 	u_int cylinder, side;
 	error_code ec;
 
+	track = malloc(length);
+	if (track == NULL)
+	{
+		return UnixToCoCoError(ENOMEM);
+	}
+
 	header[1] = (u_char)layout->cylinders;
-	header[2] = DMK_CREATE_TRACK_LENGTH & 0xFF;
-	header[3] = DMK_CREATE_TRACK_LENGTH >> 8;
+	header[2] = (u_char)length;
+	header[3] = (u_char)(length >> 8);
 	header[4] = layout->sides == 1 ? DMK_FLAG_SINGLE_SIDED : 0;
 	ec = di_file_write(fd, header, sizeof(header));
 
@@ -178,6 +185,9 @@ error_code di_dmk_create(FILE *fd, const di_layout *layout)
 			memset(track, 0, DMK_TRACK_HEADER_SIZE);
 			count = di_format_track(layout, cylinder, side, &track[DMK_TRACK_HEADER_SIZE], id_pos, data_pos,
 						&double_density);
+			memset(&track[DMK_TRACK_HEADER_SIZE + DI_MFM_TRACK_SIZE],
+			       double_density ? DI_MFM_GAP_BYTE : DI_FM_GAP_BYTE,
+			       length - DMK_TRACK_HEADER_SIZE - DI_MFM_TRACK_SIZE);
 			for (i = 0; i < count; i++)
 			{
 				u_int pointer = (u_int)(DMK_TRACK_HEADER_SIZE + id_pos[i]) |
@@ -186,9 +196,11 @@ error_code di_dmk_create(FILE *fd, const di_layout *layout)
 				track[i * 2] = (u_char)pointer;
 				track[i * 2 + 1] = (u_char)(pointer >> 8);
 			}
-			ec = di_file_write(fd, track, sizeof(track));
+			ec = di_file_write(fd, track, length);
 		}
 	}
+
+	free(track);
 
 	return ec;
 }

@@ -477,7 +477,7 @@ void _coco_print_other_filesystems(const char *pathlist, u_int current)
    needed.  An image cut shorter than that goes unnoticed. */
 static const char *disk_image_suspicion(const char *pathname)
 {
-	static const char *const extensions[] = { ".dsk", ".vdk", ".dmk", ".sdf", ".jvc", ".os9", ".img", ".ima", NULL };
+	static const char *const extensions[] = { ".dsk", ".vdk", ".dmk", ".sdf", ".hfe", ".jvc", ".os9", ".img", ".ima", NULL };
 	const long min_suspect_size = 18 * 256;
 	const char *dot = strrchr(pathname, '.');
 	struct stat existing;
@@ -508,6 +508,8 @@ static const char *disk_image_suspicion(const char *pathname)
 		return "it has a DMK header";
 	case DISKIMAGE_SDF:
 		return "it has an SDF header";
+	case DISKIMAGE_HFE:
+		return "it has an HFE header";
 	case DISKIMAGE_VDK:
 		return "it has a VDK header";
 	case DISKIMAGE_JVC:

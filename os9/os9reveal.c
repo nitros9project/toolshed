@@ -716,7 +716,7 @@ static const char *container_field(diskimage_byte_kind kind)
 	case DISKIMAGE_BYTE_DATA: return "data field";
 	case DISKIMAGE_BYTE_CRC: return "data CRC";
 	case DISKIMAGE_BYTE_ATTRIBUTE: return "attribute byte";
-	case DISKIMAGE_BYTE_UNUSED: return "unused slot on short track zero";
+	case DISKIMAGE_BYTE_UNUSED: return "unused part of the image (a short track 0's empty slots, or HFE cells no track side uses)";
 	default: return "inter-sector data";
 	}
 }
@@ -757,7 +757,7 @@ static void describe_container_byte(long long byteoff, const diskimage_byte_info
 	else
 	{
 		printf("byte %lld of sector %u's %s (cylinder %u, side %u).\n",
-			(byteoff - r->start) / r->step, r->sector.sector, container_field(r->kind),
+			(long long)r->index, r->sector.sector, container_field(r->kind),
 			r->sector.cylinder, r->sector.side);
 		if (r->step == 2)
 			printf("This is copy %lld of a duplicated single-density byte.\n", (byteoff - r->start) % 2 + 1);
@@ -794,7 +794,7 @@ static int container_target(long long byteoff, const diskimage_byte_region *r,
 		if (index >= (track == 0 ? path->t0s : path->spt))
 			return (-1);
 		lsn = track == 0 ? index : path->t0s + (track - 1) * path->spt + index;
-		tgt->target_offset = (unsigned int)((byteoff - r->start) / r->step);
+		tgt->target_offset = r->index;
 	}
 	if (lsn > INT_MAX)
 		return (-1);

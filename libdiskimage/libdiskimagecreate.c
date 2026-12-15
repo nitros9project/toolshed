@@ -14,10 +14,15 @@
  * Its bytes are recorded twice each, as DMK and SDF images hold single
  * density, and the track is half as long in the 6250 bytes of a double
  * density one.
+ *
+ * A DMK track can be made longer than 6250 bytes.  The layout is still
+ * worked out for 6250, and the extra bytes only lengthen gap 4.  HFE tracks
+ * are made the same way, then encoded as bit cells.
  ********************************************************************/
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 #include "libdiskimageint.h"
@@ -69,6 +74,8 @@
 
 #define DMK_MAX_CYLINDERS	255
 #define DMK_MAX_SECTORS		64
+#define DMK_DEFAULT_TRACK_LENGTH	(DI_DMK_TRACK_HEADER_SIZE + DI_MFM_TRACK_SIZE)
+#define DMK_HFE_TRACK_LENGTH	(DI_DMK_TRACK_HEADER_SIZE + DI_HFE_TRACK_SIZE)
 #define SDF_MAX_CYLINDERS	80
 #define SDF_MAX_SECTORS		31
 #define JVC_MAX_SECTORS		255
@@ -82,6 +89,82 @@
 #define VDK_VERSION		0x10
 #define VDK_SOURCE_ID		'S'	/* ToolShed */
 #define VDK_SOURCE_VERSION	1
+
+
+/* The track length setting for images made from now on. */
+static u_int track_length_setting = DISKIMAGE_TRACK_LENGTH_DEFAULT;
+
+
+void _diskimage_set_track_length(u_int length)
+{
+	track_length_setting = length;
+}
+
+
+u_int _diskimage_track_length(void)
+{
+	return track_length_setting;
+}
+
+
+error_code _diskimage_track_length_named(const char *text, u_int *length)
+{
+	char *end;
+	unsigned long value;
+
+	if (text == NULL || length == NULL)
+	{
+		return EOS_IA;
+	}
+	if (strcasecmp(text, "hfe") == 0)
+	{
+		*length = DISKIMAGE_TRACK_LENGTH_HFE;
+		return 0;
+	}
+	if (text[0] < '0' || text[0] > '9')
+	{
+		return EOS_IA;
+	}
+
+	value = strtoul(text, &end, 0);
+	if (*end != '\0' || value < DISKIMAGE_DMK_TRACK_LENGTH_MIN || value > DISKIMAGE_DMK_TRACK_LENGTH_MAX)
+	{
+		return EOS_IA;
+	}
+	*length = (u_int)value;
+
+	return 0;
+}
+
+
+int _diskimage_track_length_fits(diskimage_format format, u_int length)
+{
+	switch (length)
+	{
+	case DISKIMAGE_TRACK_LENGTH_DEFAULT:
+		return 1;
+	case DISKIMAGE_TRACK_LENGTH_HFE:
+		return format == DISKIMAGE_DMK || format == DISKIMAGE_HFE;
+	default:
+		return format == DISKIMAGE_DMK &&
+			length >= DISKIMAGE_DMK_TRACK_LENGTH_MIN && length <= DISKIMAGE_DMK_TRACK_LENGTH_MAX;
+	}
+}
+
+
+/* The DMK track length, header included, that a setting asks for. */
+static u_int dmk_track_length(u_int setting)
+{
+	switch (setting)
+	{
+	case DISKIMAGE_TRACK_LENGTH_DEFAULT:
+		return DMK_DEFAULT_TRACK_LENGTH;
+	case DISKIMAGE_TRACK_LENGTH_HFE:
+		return DMK_HFE_TRACK_LENGTH;
+	default:
+		return setting;
+	}
+}
 
 
 error_code di_file_write(FILE *fd, const void *buffer, size_t size)
@@ -503,9 +586,10 @@ static error_code check_layout(diskimage_format format, const di_layout *layout,
 
 	case DISKIMAGE_DMK:
 	case DISKIMAGE_SDF:
+	case DISKIMAGE_HFE:
 	{
-		u_int max_cylinders = format == DISKIMAGE_DMK ? DMK_MAX_CYLINDERS : SDF_MAX_CYLINDERS;
-		u_int max_sectors = format == DISKIMAGE_DMK ? DMK_MAX_SECTORS : SDF_MAX_SECTORS;
+		u_int max_cylinders = format == DISKIMAGE_SDF ? SDF_MAX_CYLINDERS : DMK_MAX_CYLINDERS;
+		u_int max_sectors = format == DISKIMAGE_SDF ? SDF_MAX_SECTORS : DMK_MAX_SECTORS;
 		int track0_gap = fm_track(layout, 0, 0) ? fm_gap3(layout->sectors_track0, layout) :
 						       mfm_gap3(layout->sectors_track0, layout);
 		int track_gap = layout->fm_all ? fm_gap3(layout->sectors_per_track, layout) :
@@ -530,9 +614,14 @@ static error_code check_layout(diskimage_format format, const di_layout *layout,
 		return EOS_IA;
 	}
 
-	/* Only DMK and SDF images record density. */
+	/* Only DMK, HFE and SDF images record density. */
 	if ((layout->fm_track0 || layout->fm_track0_side0 || layout->fm_all) &&
-	    format != DISKIMAGE_DMK && format != DISKIMAGE_SDF)
+	    format != DISKIMAGE_DMK && format != DISKIMAGE_SDF && format != DISKIMAGE_HFE)
+	{
+		return EOS_IA;
+	}
+
+	if (!_diskimage_track_length_fits(format, track_length_setting))
 	{
 		return EOS_IA;
 	}
@@ -572,6 +661,7 @@ static error_code create_image(const char *pathname, diskimage_format format, u_
 	layout.fm_track0_side0 = (flags & DISKIMAGE_CREATE_FM_TRACK0_SIDE0) != 0;
 	layout.span_sides = (flags & DISKIMAGE_CREATE_SPAN_SIDES) != 0;
 	layout.fm_all = (flags & DISKIMAGE_CREATE_SINGLE_DENSITY) != 0;
+	layout.track_length = dmk_track_length(track_length_setting);
 	for (layout.size_code = 0; layout.size_code < 4; layout.size_code++)
 	{
 		if (sector_size == 128U << layout.size_code)
@@ -619,6 +709,9 @@ static error_code create_image(const char *pathname, diskimage_format format, u_
 		break;
 	case DISKIMAGE_DMK:
 		ec = di_dmk_create(fd, &layout);
+		break;
+	case DISKIMAGE_HFE:
+		ec = di_hfe_create(fd, &layout);
 		break;
 	default:
 		ec = di_sdf_create(fd, &layout);

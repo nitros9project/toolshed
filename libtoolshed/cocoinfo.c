@@ -342,6 +342,8 @@ static const char *format_name(diskimage_format format)
 		return "a DMK";
 	case DISKIMAGE_SDF:
 		return "an SDF";
+	case DISKIMAGE_HFE:
+		return "an HFE";
 	case DISKIMAGE_VDK:
 		return "a VDK";
 	default:
@@ -361,7 +363,7 @@ static int report_file(const char *pathname)
 
 	if (ec == EOS_WT)
 	{
-		printf("%s is not a DMK, SDF, JVC, VDK, nor raw disk image.\n", pathname);
+		printf("%s is not a DMK, SDF, JVC, VDK, HFE version 1, nor raw disk image.\n", pathname);
 		return 1;
 	}
 	if (ec != 0)
@@ -422,7 +424,7 @@ static int set_write_protect(const char *pathname, int write_protect)
 	}
 	if (ec == EOS_WT)
 	{
-		printf("%s is not a DMK, SDF, JVC, VDK, nor raw disk image.\n", pathname);
+		printf("%s is not a DMK, SDF, JVC, VDK, HFE version 1, nor raw disk image.\n", pathname);
 		return 1;
 	}
 	if (ec != 0)

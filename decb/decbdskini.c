@@ -18,9 +18,12 @@ static char const *const helpMessage[] = {
 	"     -3       = 35 track disk (default)\n",
 	"     -4       = 40 track disk\n",
 	"     -8       = 80 track disk\n",
-	"     -f<name> = image format: raw, jvc, vdk, dmk or sdf\n",
+	"     -f<name> = image format: raw, jvc, vdk, dmk, sdf or hfe\n",
 	"                (default from the disk's extension, otherwise raw)\n",
 	"     -h<num>  = create <num> HDB-DOS drives\n",
+	"     -L<len>  = bytes in each track of a DMK image, header included:\n",
+	"                6378 (the default) to 10560, or hfe for the 6400 bytes\n",
+	"                an HFE image has, so the two convert without change\n",
 	"     -n<name> = HDB-DOS disk name\n",
 	"     -s       = create a \"skitzo\" disk\n",
 	"     -?       = show this help\n",
@@ -38,6 +41,7 @@ int decbdskini(int argc, char **argv)
 	int hdbdrives = 1;
 	int skitzo = 0;
 	diskimage_format format = DISKIMAGE_UNKNOWN;
+	u_int track_length = DISKIMAGE_TRACK_LENGTH_DEFAULT;
 
 	/* 1. If no arguments, show help and return. */
 
@@ -96,6 +100,19 @@ int decbdskini(int argc, char **argv)
 						p++;
 					break;
 
+				case 'L':	/* DMK track length */
+					if (_diskimage_track_length_named(p + 1, &track_length) != 0)
+					{
+						fprintf(stderr,
+							"%s: -L wants hfe or a track length of %d to %d bytes\n",
+							argv[0], DISKIMAGE_DMK_TRACK_LENGTH_MIN,
+							DISKIMAGE_DMK_TRACK_LENGTH_MAX);
+						return (EOS_IA);
+					}
+					while (*(p + 1) != '\0')
+						p++;
+					break;
+
 				case 'n':	/* disk name */
 					diskName = p + 1;
 					while (*(p + 1) != '\0')
@@ -121,6 +138,8 @@ int decbdskini(int argc, char **argv)
 	}
 
 
+	_diskimage_set_track_length(track_length);
+
 	/* 3. Walk command line for pathnames. */
 
 	for (i = 1; i < argc; i++)
@@ -133,6 +152,13 @@ int decbdskini(int argc, char **argv)
 		{
 			diskimage_format disk_format = format == DISKIMAGE_UNKNOWN ?
 				_diskimage_format_of_extension(argv[i]) : format;
+
+			if (!_diskimage_track_length_fits(disk_format, track_length))
+			{
+				fprintf(stderr, "%s: -L sets the track length of a DMK image, and '%s' is not one\n",
+					argv[0], argv[i]);
+				return (EOS_IA);
+			}
 
 			ec = _decb_dskini_format(argv[i], disk_format, tracks, diskName,
 						 hdbdrives, 256, skitzo);
