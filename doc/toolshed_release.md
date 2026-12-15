@@ -33,9 +33,26 @@ Update all three version locations:
 | `README.md` | `Version 2.7.0` |
 | `doc/ToolShed.md` | `ToolShed v2.7.0` |
 
-Add the release section to `doc/changelog.md`, with the actual release
-date. Review the changes since the previous **ToolShed** tag, not the most
-recent DiskShed tag:
+Pull requests don't edit `doc/changelog.md`; each one adds its entries as
+fragments in `doc/changelog-fragments/` (see the README there). Collect
+them into the `[Unreleased]` section first:
+
+```sh
+doc/collect-changelog.sh
+git status --short doc
+```
+
+The script adds the bullets of each `feature-`, `fix-` and `build-`
+fragment to the matching section, in the order the fragments were
+committed, and removes the fragments with `git rm`. It stops without
+changing anything if a fragment's name has none of those prefixes. Read
+the collected entries: reorder, merge or reword them as needed.
+
+Then rename `## [Unreleased]` to the release section, such as
+`## [v2.7.0] - 2026-11-19`, with the actual release date. Leave no
+`[Unreleased]` section: the script makes a new one the next time it runs.
+Review the changes since the previous **ToolShed** tag, not the most
+recent DiskShed tag, for anything without a fragment:
 
 ```sh
 git log v2.6.1..upstream/main --oneline
@@ -65,7 +82,7 @@ not prove the HTML manual was generated. Ensure the packaged
 `ToolShed.html` is nonempty. Release CI installs `markdown`.
 
 ```sh
-git add build/unix/rules.mak README.md doc/ToolShed.md doc/changelog.md
+git add build/unix/rules.mak README.md doc/ToolShed.md doc/changelog.md doc/changelog-fragments
 git commit -m "Prepare ToolShed v2.7.0 release"
 git push -u origin release-2.7.0
 gh pr create --repo nitros9project/toolshed \
@@ -257,6 +274,7 @@ ToolShed CLI version or Homebrew formula solely for a DiskShed release.
 
 ## Final checklist
 
+- [ ] Changelog fragments collected, `doc/changelog-fragments/` left with only its README.
 - [ ] Version strings and dated changelog updated on a feature branch.
 - [ ] Forced local rebuild, unit tests, and version check passed.
 - [ ] Upstream PR checks passed and PR merged.

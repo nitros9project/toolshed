@@ -1,0 +1,1 @@
+* **Changelog fragments**: Pull requests add their changelog entries as files in `doc/changelog-fragments/` instead of editing `doc/changelog.md`, so open pull requests no longer conflict there. `doc/collect-changelog.sh` collects them when a release is made.
