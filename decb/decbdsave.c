@@ -98,7 +98,7 @@ int decbdsave(int argc, char *argv[])
 					if (*p == '\0')
 					{
 						fprintf(stderr, "%s: -x needs the path of an executable\n", argv[0]);
-						return (1);
+						return (EOS_IA);
 					}
 					options.executable = p;
 					p += strlen(p) - 1;
@@ -113,7 +113,7 @@ int decbdsave(int argc, char *argv[])
 					fprintf(stderr,
 						"%s: unknown option '%c'\n",
 						argv[0], *p);
-					return (1);
+					return (EOS_IA);
 				}
 			}
 		}
@@ -146,7 +146,7 @@ int decbdsave(int argc, char *argv[])
 	if (count < 1 || count > 2)
 	{
 		show_help(helpMessage);
-		return (1);
+		return (EOS_IA);
 	}
 
 	/* if target is NULL, then source is really . and target is source */
@@ -154,6 +154,20 @@ int decbdsave(int argc, char *argv[])
 	{
 		target = source;
 		source = ".";
+	}
+
+	/* A disk image needs its comma, or the copies go to a folder of that
+	   name, and all fail. */
+	if (strchr(target, ',') == NULL)
+	{
+		struct stat st;
+
+		if (stat(target, &st) == 0 && !S_ISDIR(st.st_mode))
+		{
+			fprintf(stderr, "%s: '%s' is a file, not a folder; for a disk image, give '%s,'\n",
+				argv[0], target, target);
+			return (EOS_IA);
+		}
 	}
 
 	/* do dsave.  decb copy has no use for the buffer size. */

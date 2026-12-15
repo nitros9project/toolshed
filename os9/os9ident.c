@@ -10,6 +10,7 @@
 #include "cocopath.h"
 #include "os9module.h"
 #include "util.h"
+#include "toolshed.h"
 
 
 static char const *const types[16] = {
@@ -25,7 +26,9 @@ static char const *const langs[16] = {
 };
 
 static int shortFlag = 0;
-static u_char *buffer;
+
+/* Each module's CRC is its last 3 bytes. */
+#define CRC_SIZE	3
 
 
 
@@ -41,18 +44,46 @@ static char const *const helpMessage[] = {
 
 
 
-static u_char *os9_string(u_char * string)
+/* A name or other string at offset in a module of size bytes, made printable.
+   An OS-9/6809 string ends with a byte with bit 7 set, an OS-9/68K one with a
+   zero byte; either is cut short at the end of the module, or at 79
+   characters.  *length is how many bytes of the module it took. */
+static char *module_string(const u_char *module, u_int size, u_int offset, int osk, u_int *length)
 {
-	static u_char cleaned[80];	/* strings shouldn't be longer than this */
-	u_char *ptr = cleaned;
-	int i = 0;
+	static char cleaned[80];
+	u_int i = 0;
 
-	while (((*(ptr++) = *(string++)) < 0x7f)
-	       && (i++ < sizeof(cleaned) - 1));
+	*length = 0;
+	if (offset >= size)
+	{
+		strcpy(cleaned, "?");
+		return cleaned;
+	}
 
-	*(ptr - 1) &= 0x7f;
-	*ptr = '\0';
+	while (offset + i < size && i < sizeof(cleaned) - 1)
+	{
+		u_char c = module[offset + i];
+
+		if (osk && c == 0)
+		{
+			break;
+		}
+		cleaned[i++] = (char) (c & 0x7F);
+		if (!osk && (c & 0x80))
+		{
+			break;
+		}
+	}
+	cleaned[i] = '\0';
+	*length = i;
+
 	return cleaned;
+}
+
+/* A table entry, or "???" for a value past its end. */
+static const char *table_entry(char const *const *table, u_int count, u_int value)
+{
+	return value < count ? table[value] : "???";
 }
 
 static char *modPermission(int perm)
@@ -73,24 +104,31 @@ static char *modPermission(int perm)
 }
 
 
-static void ident_osk(OSK_MODULE_t * mod)
+static void ident_osk(OSK_MODULE_t * mod, u_int module_size)
 {
 	int i;
 	char *name;
 	u_char *CRC, *buffer = (u_char *) mod;
-	int module_size;
+	u_int length;
+	u_char calccrc[3] = {0xff, 0xff, 0xff};
+	error_code crcerror;
 
 	/* gather all information here */
-	i = int4(mod->name);
-	name = (char *) os9_string(&buffer[i]);
-	module_size = int4(mod->size);
-	CRC = &buffer[module_size - 3];
-	u_char calccrc[3] = {0xff, 0xff, 0xff};
-	error_code crcerror = _os9_crc_compute((u_char *) mod, module_size, calccrc);
+	name = module_string(buffer, module_size, int4(mod->name), 1, &length);
+	CRC = &buffer[module_size - CRC_SIZE];
+	crcerror = _os9_crc_compute((u_char *) mod, module_size, calccrc);
+
+	if (shortFlag == 1)
+	{
+		printf("  %3d $%02X%02X $%02X%02X%02X %c %s\n", int2(mod->edit),
+		       mod->type, mod->lang, CRC[0], CRC[1], CRC[2],
+		       crcerror != 0 ? '.' : '?', name);
+		return;
+	}
 
 	printf("Header for :      %s\n", name);
 	printf("Module size:      $%-8X     #%d\n", module_size, module_size);
-	printf("Owner:            %d.%d\n", mod->owner[0], mod->owner[1]);
+	printf("Owner:            %d.%d\n", int2(mod->owner), int2(mod->owner + 2));
 	printf("Module CRC :      $%02X%02X%02X       ", CRC[0],
 	       CRC[1], CRC[2]);
 
@@ -103,7 +141,7 @@ static void ident_osk(OSK_MODULE_t * mod)
 		calccrc[0] = 0xff;
 		calccrc[1] = 0xff;
 		calccrc[2] = 0xff;
-		_os9_crc_compute((u_char *) mod, module_size-3, calccrc);
+		_os9_crc_compute((u_char *) mod, module_size - CRC_SIZE, calccrc);
 		calccrc[0] ^= 0xff;
 		calccrc[1] ^= 0xff;
 		calccrc[2] ^= 0xff;
@@ -152,10 +190,10 @@ static void ident_osk(OSK_MODULE_t * mod)
 		printf("Trap Hnlr");
 		break;
 	default:
-		printf("%s", types[mod->type]);
+		printf("%s", table_entry(types, 16, mod->type));
 		break;
 	}
-	printf(", %s", (mod->lang == Objct) ? "68000 obj" : langs[mod->lang]);
+	printf(", %s", (mod->lang == Objct) ? "68000 obj" : table_entry(langs, 16, mod->lang));
 
 	if (mod->attr & 0x80)
 		printf(", Sharable");
@@ -167,25 +205,25 @@ static void ident_osk(OSK_MODULE_t * mod)
 }
 
 
-static void ident_os9(OS9_MODULE_t * mod)
+static void ident_os9(OS9_MODULE_t * mod, u_int module_size)
 {
-	int i;
 	char *name;
 	u_char *CRC, *buffer = (u_char *) mod;
-	int module_size, typelang, attrev, hdrparity;
+	int i, typelang, attrev, hdrparity;
+	u_int name_offset, length;
 	u_char edition;
+	u_char calccrc[3] = {0xff, 0xff, 0xff};
+	error_code crcerror;
 
-	/* gather all information here */
-	i = INT(mod->name);
-	name = (char *) os9_string(&buffer[i]);
-	module_size = INT(mod->size);
+	/* gather all information here; the edition follows the name */
+	name_offset = INT(mod->name);
+	name = module_string(buffer, module_size, name_offset, 0, &length);
 	hdrparity = mod->parity;
-	CRC = &buffer[module_size - 3];
-	edition = buffer[INT(mod->name) + strlen(name)];
+	CRC = &buffer[module_size - CRC_SIZE];
+	edition = name_offset + length < module_size ? buffer[name_offset + length] : 0;
 	typelang = mod->tyla;
 	attrev = mod->atrv;
-	u_char calccrc[3] = {0xff, 0xff, 0xff};
-	error_code crcerror = _os9_crc_compute((u_char *) mod, module_size, calccrc);
+	crcerror = _os9_crc_compute((u_char *) mod, module_size, calccrc);
 
 	if (shortFlag == 1)
 	{
@@ -218,7 +256,7 @@ static void ident_os9(OS9_MODULE_t * mod)
 		calccrc[0] = 0xff;
 		calccrc[1] = 0xff;
 		calccrc[2] = 0xff;
-		_os9_crc_compute((u_char *) mod, module_size-3, calccrc);
+		_os9_crc_compute((u_char *) mod, module_size - CRC_SIZE, calccrc);
 		calccrc[0] ^= 0xff;
 		calccrc[1] ^= 0xff;
 		calccrc[2] ^= 0xff;
@@ -241,9 +279,9 @@ static void ident_os9(OS9_MODULE_t * mod)
 
 	case Devic:
 		printf("File Mgr   : %s\n",
-		       os9_string(&buffer[INT(mod->data.descriptor.fmgr)]));
+		       module_string(buffer, module_size, INT(mod->data.descriptor.fmgr), 0, &length));
 		printf("Driver     : %s\n",
-		       os9_string(&buffer[INT(mod->data.descriptor.driver)]));
+		       module_string(buffer, module_size, INT(mod->data.descriptor.driver), 0, &length));
 		break;
 
 	case NULL_TYPE:
@@ -267,111 +305,118 @@ static void ident_os9(OS9_MODULE_t * mod)
 }
 
 
+/* Show each module in a file, from the start, until something that isn't a
+   module.  A module whose header is damaged, or that the file cuts short,
+   stops it with an error. */
 static int do_ident(char **argv, char *filename)
 {
 	error_code ec = 0;
-	int i;
 	coco_path_id path;
-	OS9_MODULE_t *os9mod = (OS9_MODULE_t *) buffer;
-	OSK_MODULE_t *oskmod = (OSK_MODULE_t *) buffer;
+	u_char *data;
+	u_int file_size, size, offset = 0;
 
 
 	ec = _coco_open(&path, filename, FAM_READ);
 
 	if (ec != 0)
 	{
+		fprintf(stderr, "%s: error %d opening file %s\n", argv[0], ec, filename);
 		return (ec);
 	}
 
-
-	while (_coco_gs_eof(path) == 0)
+	ec = _coco_gs_size(path, &file_size);
+	if (ec != 0)
 	{
-		u_int size = 2;
+		_coco_close(path);
+		fprintf(stderr, "%s: error %d reading file %s\n", argv[0], ec, filename);
+		return (ec);
+	}
 
-		ec = _coco_read(path, buffer, &size);
+	data = malloc(file_size > 0 ? file_size : 1);
+	if (data == NULL)
+	{
+		_coco_close(path);
+		fprintf(stderr, "%s: cannot allocate memory\n", argv[0]);
+		return (EOS_MF);
+	}
 
-		if (ec != 0)
-		{
-			fprintf(stderr, "%s: error reading file %s\n",
-				argv[0], filename);
-			return (ec);
-		}
+	size = file_size;
+	ec = file_size > 0 ? _coco_read(path, data, &size) : 0;
+	_coco_close(path);
+	if (ec == 0 && size != file_size)
+	{
+		ec = EOS_EOF;
+	}
+	if (ec != 0)
+	{
+		free(data);
+		fprintf(stderr, "%s: error %d reading file %s\n", argv[0], ec, filename);
+		return (ec);
+	}
 
-		if ((os9mod->id[0] == OS9_ID0) && (os9mod->id[1] == OS9_ID1))
-		{
-			size = OS9_HEADER_SIZE - 2;
+	while (ec == 0 && offset < file_size)
+	{
+		u_char *module = data + offset;
+		u_int left = file_size - offset;
+		int is_os9 = left >= 2 && module[0] == OS9_ID0 && module[1] == OS9_ID1;
+		int is_osk = left >= 2 && module[0] == OSK_ID0 && module[1] == OSK_ID1;
+		u_int header = is_osk ? OSK_HEADER_SIZE : OS9_HEADER_SIZE;
+		u_int module_size;
+		u_int parity;
 
-			if ((ec = _coco_read(path, buffer + 2, &size)) != 0)
-			{
-				fprintf(stderr, "%s: error reading file %s\n",
-					argv[0], filename);
-				return (ec);
-			}
-
-			if ((i = _os9_header(os9mod)) != 0xFF)
-			{
-				fprintf(stderr,
-					"Bad header parity.  Expected 0xFF, got 0x%02X\n\n",
-					i);
-				break;
-			}
-
-			size = i = int2(os9mod->size) - OS9_HEADER_SIZE;
-			ec = _coco_read(path, buffer + OS9_HEADER_SIZE,
-					&size);
-
-			if (ec != 0)
-			{
-				printf("Module short.  Expected 0x%04X, got 0x%04X\n\n", i + OS9_HEADER_SIZE, size + OS9_HEADER_SIZE);
-				break;
-			}
-
-			ident_os9(os9mod);
-		}
-		else if ((os9mod->id[0] == OSK_ID0)
-			 && (os9mod->id[1] == OSK_ID1))
-		{
-			size = OSK_HEADER_SIZE - 2;
-
-			if ((ec = _coco_read(path, buffer + 2, &size)) != 0)
-			{
-				fprintf(stderr, "%s: error reading file %s\n",
-					argv[0], filename);
-				return (ec);
-			}
-
-			if ((i = _osk_header(oskmod)) != 0xFFFF)
-			{
-				fprintf(stderr,
-					"Bad header parity.  Expected 0xFFFF, got 0x%04X\n\n",
-					i);
-				break;
-			}
-
-			size = i = int4(oskmod->size) - OSK_HEADER_SIZE;
-
-			ec = _coco_read(path, buffer + OSK_HEADER_SIZE,
-					&size);
-
-			if (ec != 0)
-			{
-				printf("Module short.  Expected 0x%04X, got 0x%04X\n\n", i + OSK_HEADER_SIZE, size + OSK_HEADER_SIZE);
-				break;
-			}
-
-			ident_osk(oskmod);
-		}
-		else
+		if (!is_os9 && !is_osk)
 		{
 			fprintf(stderr, "Not OS9 module, skipping.\n\n");
 			break;
 		}
+
+		if (left < header)
+		{
+			fprintf(stderr, "%s: the module at offset %u of %s is cut short in its header\n",
+				argv[0], offset, filename);
+			ec = EOS_EOF;
+			break;
+		}
+
+		parity = is_osk ? _osk_header((OSK_MODULE_t *) module) : _os9_header((OS9_MODULE_t *) module);
+		if (parity != (is_osk ? 0xFFFFu : 0xFFu))
+		{
+			if (is_osk)
+				fprintf(stderr, "Bad header parity.  Expected 0xFFFF, got 0x%04X\n\n", parity);
+			else
+				fprintf(stderr, "Bad header parity.  Expected 0xFF, got 0x%02X\n\n", parity);
+			ec = EOS_BMID;
+			break;
+		}
+
+		module_size = is_osk ? (u_int) int4(((OSK_MODULE_t *) module)->size)
+				     : (u_int) int2(((OS9_MODULE_t *) module)->size);
+		if (module_size < header + CRC_SIZE)
+		{
+			fprintf(stderr, "%s: the module at offset %u of %s says it is %u bytes, too small for its header and CRC\n",
+				argv[0], offset, filename, module_size);
+			ec = EOS_BMID;
+			break;
+		}
+		if (module_size > left)
+		{
+			printf("Module short.  Expected 0x%04X, got 0x%04X\n\n", module_size, left);
+			ec = EOS_EOF;
+			break;
+		}
+
+		if (is_osk)
+			ident_osk((OSK_MODULE_t *) module, module_size);
+		else
+			ident_os9((OS9_MODULE_t *) module, module_size);
+
+		offset += module_size;
 	}
 
-	_coco_close(path);
+	free(data);
 
 
-	return (0);
+	return (ec);
 }
 
 
@@ -386,17 +431,6 @@ int os9ident(int argc, char **argv)
 	{
 		show_help(helpMessage);
 		return (0);
-	}
-
-
-	/* An OS-9 module can't be larger than this */
-
-	buffer = malloc(65535);
-
-	if (buffer == 0)
-	{
-		fprintf(stderr, "%s: cannot allocate memory\n", argv[0]);
-		return (1);
 	}
 
 
@@ -447,13 +481,9 @@ int os9ident(int argc, char **argv)
 
 		if (ec != 0)
 		{
-			fprintf(stderr, "%s: error %d opening file %s\n",
-				argv[0], ec, p);
 			break;
 		}
 	}
-
-	free(buffer);
 
 
 	return (ec);

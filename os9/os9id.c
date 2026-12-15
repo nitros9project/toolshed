@@ -73,8 +73,6 @@ int os9id(int argc, char *argv[])
 
 		if (ec != 0)
 		{
-			fprintf(stderr, "%s: error %d opening '%s'\n",
-				argv[0], ec, p);
 			return (ec);
 		}
 	}
@@ -94,6 +92,11 @@ static int do_id(char **argv, char *p)
 	error_code ec = 0;
 	os9_path_id path;
 
+	if (strlen(p) + 2 >= sizeof(os9pathlist))
+	{
+		fprintf(stderr, "%s: the name '%s' is too long\n", argv[0], p);
+		return (EOS_BPNAM);
+	}
 	strcpy(os9pathlist, p);
 	strcat(os9pathlist, ",@");
 
@@ -107,13 +110,25 @@ static int do_id(char **argv, char *p)
 	}
 
 	{
-		char *p;
+		char name[sizeof(((lsn0_sect *) 0)->dd_nam) + 1];
 		lsn0_sect buffer;
 		u_int size = sizeof(buffer);
+		u_int i;
 		int is_osk;
 
 		/* read LSN0 */
 		ec = _os9_read(path, &buffer, &size);
+		if (ec == 0 && size != sizeof(buffer))
+		{
+			ec = EOS_EOF;
+		}
+		if (ec != 0)
+		{
+			fprintf(stderr, "%s: error %d reading sector 0 of '%s'\n",
+				argv[0], ec, p);
+			_os9_close(path);
+			return (ec);
+		}
 		printf("\nLSN0 Information:\n");
 		printf("  Total sectors   :   %d\n", int3(buffer.dd_tot));
 		printf("  Track size      :   %d\n", buffer.dd_tks[0]);
@@ -176,9 +191,25 @@ static int do_id(char **argv, char *p)
 		       buffer.dd_dat[2],
 		       buffer.dd_dat[0] + 1900,
 		       buffer.dd_dat[3], buffer.dd_dat[4]);
-		p = strdup((char *) buffer.dd_nam);
-		printf("  Disk name       :   %s\n",
-		       OS9StringToCString((u_char *) p));
+		/* The name ends at a byte with bit 7 set, or at the end of
+		   its field. */
+		for (i = 0; i < sizeof(buffer.dd_nam); i++)
+		{
+			u_char c = buffer.dd_nam[i];
+
+			if (c == 0)
+			{
+				break;
+			}
+			name[i] = (char) (c & 0x7F);
+			if (c & 0x80)
+			{
+				i++;
+				break;
+			}
+		}
+		name[i] = '\0';
+		printf("  Disk name       :   %s\n", name);
 
 		/* Attempt to identify an OS-9/68K os9 formatted disk image */
 		is_osk = (int4(buffer.dd_sync) == 0x4372757A);

@@ -6,6 +6,8 @@
 
 #include "tinytest.h"
 #include "nativepath.h"
+#include <sys/stat.h>
+#include "cocopath.h"
 
 static void check_readln(const char *input, const char *expected, u_int capacity)
 {
@@ -302,6 +304,147 @@ void test_readdir_lists_directory()
 	ASSERT_EQUALS(4, entries);
 }
 
+#define GS_FILE		"libnative-gs.bin"
+#define GS_DIR		"libnative-gs-dir"
+#define GS_MISSING	"libnative-gs-missing"
+
+static void gs_clean_up(void)
+{
+	remove(GS_FILE);
+	remove(GS_DIR "/one.txt");
+	_native_delete_directory(GS_DIR);
+}
+
+/* Make a ten byte file and a directory with one file in it. */
+static void gs_set_up(void)
+{
+	FILE *file;
+	error_code ec;
+
+	gs_clean_up();
+	file = fopen(GS_FILE, "wb");
+	ASSERT("make the file", file != NULL);
+	fwrite("0123456789", 1, 10, file);
+	fclose(file);
+	ec = _native_makdir(GS_DIR);
+	ASSERT_EQUALS(0, ec);
+	file = fopen(GS_DIR "/one.txt", "wb");
+	ASSERT("make the file in the directory", file != NULL);
+	fclose(file);
+}
+
+/* The status of an open file: its kind, size and position. */
+static void test_gs_open_file(void)
+{
+	native_path_id path;
+	struct stat statbuf;
+	int perms = 0;
+	u_int size = 0, pos = 99;
+	char buffer[3];
+	size_t got;
+	error_code ec;
+
+	gs_set_up();
+	ec = _native_open(&path, GS_FILE, FAM_READ);
+	ASSERT_EQUALS(0, ec);
+	ec = _native_gs_attr(path, &perms);
+	ASSERT_EQUALS(0, ec);
+	ASSERT("a file", S_ISREG(perms));
+	ec = _native_gs_fd(path, &statbuf);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(10, (long) statbuf.st_size);
+	ec = _native_gs_size(path, &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(10, size);
+	ec = _native_gs_pos(path, &pos);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(0, pos);
+	got = fread(buffer, 1, 3, path->fd);
+	ASSERT_EQUALS(3, got);
+	ec = _native_gs_pos(path, &pos);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(3, pos);
+	ASSERT_EQUALS(0, _native_gs_eof(path));
+	ec = _native_gs_pos(path, &pos);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(3, pos);
+	_native_close(path);
+	gs_clean_up();
+}
+
+/* A directory opened as one has no FILE, so its status is asked for by
+   name, and it has no position. Asking whether it is at its end reads
+   no entry. */
+static void test_gs_open_directory(void)
+{
+	native_path_id path;
+	native_dir_entry entry;
+	struct stat statbuf;
+	int perms = 0, entries = 0;
+	u_int pos = 99;
+	error_code ec;
+
+	gs_set_up();
+	ec = _native_open(&path, GS_DIR, FAM_READ | FAM_DIR);
+	ASSERT_EQUALS(0, ec);
+	ec = _native_gs_fd(path, &statbuf);
+	ASSERT_EQUALS(0, ec);
+	ASSERT("a directory", S_ISDIR(statbuf.st_mode));
+	ec = _native_gs_attr(path, &perms);
+	ASSERT_EQUALS(0, ec);
+	ASSERT("a directory", S_ISDIR(perms));
+	ec = _native_gs_pos(path, &pos);
+	ASSERT_EQUALS(EOS_BMODE, ec);
+	ASSERT_EQUALS(99, pos);
+
+	ec = _native_gs_eof(path);
+	ASSERT_EQUALS(0, ec);
+	while (_native_readdir(path, &entry) == 0 && entries < 10)
+	{
+		entries++;
+	}
+	ec = _native_gs_eof(path);
+	_native_close(path);
+	ASSERT_EQUALS(EOS_EOF, ec);
+	/* one.txt, and . and .. */
+	ASSERT_EQUALS(3, entries);
+
+	ec = _native_open(&path, GS_FILE, FAM_READ | FAM_DIR);
+	ASSERT_EQUALS(EOS_BMODE, ec);
+	ec = _native_open(&path, GS_MISSING, FAM_READ | FAM_DIR);
+	ASSERT_EQUALS(EOS_PNNF, ec);
+	gs_clean_up();
+}
+
+/* The status of a file or directory by name. */
+static void test_gs_pathlist(void)
+{
+	struct stat statbuf;
+	u_int size = 0;
+	error_code ec;
+
+	gs_set_up();
+	ec = _native_gs_fd_pathlist(GS_FILE, &statbuf);
+	ASSERT_EQUALS(0, ec);
+	ASSERT("a file", S_ISREG(statbuf.st_mode));
+	ASSERT_EQUALS(10, (long) statbuf.st_size);
+	ec = _native_gs_size_pathlist(GS_FILE, &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(10, size);
+
+	ec = _native_gs_fd_pathlist(GS_DIR, &statbuf);
+	ASSERT_EQUALS(0, ec);
+	ASSERT("a directory", S_ISDIR(statbuf.st_mode));
+	ec = _native_gs_size_pathlist(GS_DIR, &size);
+	ASSERT_EQUALS(0, ec);
+
+	ec = _native_gs_fd_pathlist(GS_MISSING, &statbuf);
+	ASSERT_EQUALS(EOS_PNNF, ec);
+	ec = _native_gs_size_pathlist(GS_MISSING, &size);
+	ASSERT_EQUALS(EOS_PNNF, ec);
+	gs_clean_up();
+}
+
 int main(void)
 {
 	RUN(test_readln_counts_newline);
@@ -315,6 +458,9 @@ int main(void)
 	RUN(test_rename_missing_source_reports_failure);
 	RUN(test_rename_within_directory);
 	RUN(test_readdir_lists_directory);
+	RUN(test_gs_open_file);
+	RUN(test_gs_open_directory);
+	RUN(test_gs_pathlist);
 
 	return TEST_REPORT();
 }

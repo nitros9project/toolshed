@@ -8,6 +8,7 @@
 
 #include "tinytest.h"
 #include <toolshed.h>
+#include <os9module.h>
 #include <utime.h>
 #include <time.h>
 #include "testposix.h"
@@ -2379,6 +2380,1404 @@ void test_os9_format_option_errors()
 	remove("test_opt.dmk");
 }
 
+/* id shows the whole of LSN0 of a disk that OS-9 made. */
+void test_os9_id_of_real_disk()
+{
+	static const char expected[] =
+		"\nLSN0 Information:\n"
+		"  Total sectors   :   630\n"
+		"  Track size      :   18\n"
+		"  Bytes in bitmap :   79\n"
+		"  Sectors/Cluster :   1\n"
+		"  Root dir sector :   2\n"
+		"  Disk owner      :   0.0  \n"
+		"  Disk attributes :   dsewrewr\n"
+		"  Disk ID         :   $1973\n"
+		"  Disk format     :   $2 (48 TPI, Double Density, Single Sided)\n"
+		"  Sectors/track   :   18\n"
+		"  Boot sector     :   0\n"
+		"  Bootfile size   :   0\n"
+		"  Creation date   :   02/14/1987 12:37\n"
+		"  Disk name       :   FILES\n"
+		"  Bytes/Sector    :   256\n"
+		"  Sectors Track 0 :   18\n";
+	char output[4096];
+	int status;
+
+	status = real_os9_command("id " REAL_OS9, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS(expected, output);
+}
+
+/* Each bit of the format byte is named, and a 68K LSN0 adds its own fields. */
+void test_os9_id_formats()
+{
+	char output[4096];
+	int status;
+
+	remove("test_id_ds.dsk");
+	remove("test_id_sd.dmk");
+	remove("test_id_osk.dsk");
+	remove("test_id_512.dsk");
+	status = run_command_timed("../os9/os9 format -q -ds -t80 -9 -nIDTEST test_id_ds.dsk", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 format -q -sd -st10 -sz10 test_id_sd.dmk", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 format -q -k test_id_osk.dsk", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 format -q -bs512 test_id_512.dsk", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+
+	status = run_command_timed("../os9/os9 id test_id_ds.dsk", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("96 tpi, double density, double sided",
+	       strstr(output, "  Disk format     :   $7 (96 TPI, Double Density, Double Sided)\n") != NULL);
+	ASSERT("the total", strstr(output, "  Total sectors   :   2880\n") != NULL);
+	ASSERT("the name", strstr(output, "  Disk name       :   IDTEST\n") != NULL);
+	ASSERT("no 68K fields", strstr(output, "Sync Bytes") == NULL);
+
+	status = run_command_timed("../os9/os9 id test_id_sd.dmk", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("48 tpi, single density, single sided",
+	       strstr(output, "  Disk format     :   $0 (48 TPI, Single Density, Single Sided)\n") != NULL);
+	ASSERT("the track 0 sectors", strstr(output, "  Sectors Track 0 :   10\n") != NULL);
+
+	status = run_command_timed("../os9/os9 id test_id_osk.dsk", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the sync bytes", strstr(output, "  Sync Bytes      :   $4372757A (CRUZ)\n") != NULL);
+	ASSERT("the bitmap sector", strstr(output, "  Bitmap Sector   :   1\n") != NULL);
+	ASSERT("the version", strstr(output, "  LSN0 Version ID :   1\n") != NULL);
+	ASSERT("the 68K track 0 sectors", strstr(output, "  Sectors Track 0 :   18\n") != NULL);
+
+	status = run_command_timed("../os9/os9 id test_id_512.dsk", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the sector size", strstr(output, "  Bytes/Sector    :   512\n") != NULL);
+
+	/* Every disk named is shown, in order. */
+	status = run_command_timed("../os9/os9 id test_id_ds.dsk test_id_sd.dmk", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(2, count_text(output, "LSN0 Information:"));
+	ASSERT("the first disk first",
+	       strstr(output, "IDTEST") != NULL && strstr(output, "IDTEST") < strstr(output, "Single Density"));
+
+	remove("test_id_ds.dsk");
+	remove("test_id_sd.dmk");
+	remove("test_id_osk.dsk");
+	remove("test_id_512.dsk");
+}
+
+/* A disk that can't be opened stops id with its error; no disk shows help. */
+void test_os9_id_errors()
+{
+	char output[4096];
+	int status;
+
+	remove("test_id_missing.dsk");
+	status = run_command_timed("../os9/os9 id test_id_missing.dsk", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT("the error is reported", strstr(output, "error 216 opening 'test_id_missing.dsk") != NULL);
+	ASSERT("nothing is shown", strstr(output, "LSN0 Information:") == NULL);
+
+	status = run_command_timed("../os9/os9 id", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("help", strstr(output, "Syntax: id") != NULL);
+}
+
+/* Write bytes to a host file. */
+static void write_bytes(const char *pathname, const u_char *bytes, size_t size)
+{
+	FILE *fp = fopen(pathname, "wb");
+
+	ASSERT("create the file", fp != NULL);
+	if (fp == NULL)
+		return;
+	fwrite(bytes, 1, size, fp);
+	fclose(fp);
+}
+
+/* Check a host file holds exactly these bytes. */
+static void check_bytes(const char *pathname, const u_char *bytes, size_t size)
+{
+	u_char back[1024];
+	long got = read_file(pathname, back, sizeof(back));
+
+	ASSERT_EQUALS((long) size, got);
+	if (got == (long) size)
+		ASSERT_EQUALS(0, memcmp(bytes, back, size));
+}
+
+/* modbust splits merged 6809 modules into one file each, named for the
+   module, and steps over what isn't a module between them. */
+void test_os9_modbust_6809()
+{
+	static const u_char first[] = {
+		0x87, 0xCD, 0x00, 0x15, 0x00, 0x0D, 0x11, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'T', 'M', 'B', '6', 0x80 | 'A', 0x01, 0x02, 0x03
+	};
+	static const u_char second[] = {
+		0x87, 0xCD, 0x00, 0x13, 0x00, 0x0D, 0x21, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'T', 'M', 0x80 | 'B', 0x04, 0x05, 0x06
+	};
+	u_char merged[sizeof(first) + 2 + sizeof(second)];
+	char output[4096];
+	int status;
+	size_t at = 0;
+
+	/* Two bytes that are not a module sit between the two. */
+	memcpy(merged, first, sizeof(first));
+	at = sizeof(first);
+	merged[at++] = 0x12;
+	merged[at++] = 0x34;
+	memcpy(merged + at, second, sizeof(second));
+	at += sizeof(second);
+	ASSERT_EQUALS(sizeof(merged), at);
+
+	remove("TMB6A");
+	remove("TMB");
+	write_bytes("test_modbust.bin", merged, sizeof(merged));
+	status = run_command_timed("../os9/os9 modbust test_modbust.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the first is named", strstr(output, "Busting module TMB6A...") != NULL);
+	ASSERT("the second is named", strstr(output, "Busting module TMB...") != NULL);
+	check_bytes("TMB6A", first, sizeof(first));
+	check_bytes("TMB", second, sizeof(second));
+
+	remove("TMB6A");
+	remove("TMB");
+	remove("test_modbust.bin");
+}
+
+/* An OS-9/68K module, with its 4 byte size and name offset, is busted too. */
+void test_os9_modbust_68k()
+{
+	u_char module[0x40];
+	char output[4096];
+	int status;
+	int i;
+
+	memset(module, 0, sizeof(module));
+	module[0] = 0x4A;	/* M$ID */
+	module[1] = 0xFC;
+	module[3] = 0x01;	/* M$SysRev */
+	module[7] = sizeof(module);	/* M$Size */
+	module[15] = 0x30;	/* M$Name */
+	memcpy(module + 0x30, "TMBK", 5);
+	for (i = 0x35; i < (int) sizeof(module); i++)
+		module[i] = (u_char) (0x80 + i);	/* the CRC and the like */
+
+	remove("TMBK");
+	write_bytes("test_modbust.bin", module, sizeof(module));
+	status = run_command_timed("../os9/os9 modbust test_modbust.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("it is named", strstr(output, "Busting module TMBK...") != NULL);
+	check_bytes("TMBK", module, sizeof(module));
+
+	remove("TMBK");
+	remove("test_modbust.bin");
+}
+
+/* A merged file that can't be opened is an error; no file shows help. */
+void test_os9_modbust_errors()
+{
+	char output[4096];
+	int status;
+
+	remove("test_modbust_missing.bin");
+	status = run_command_timed("../os9/os9 modbust test_modbust_missing.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT("the error is reported",
+	       strstr(output, "error 216 opening file test_modbust_missing.bin") != NULL);
+
+	status = run_command_timed("../os9/os9 modbust", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("help", strstr(output, "Syntax: modbust") != NULL);
+}
+
+/* padrom pads at the end with $FF, or at the start with -b, and with the
+   character -c gives.  A file already the size is left alone. */
+void test_os9_padrom_pads()
+{
+	static const u_char end_ff[] = { 'A', 'B', 'C', 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+	static const u_char start_space[] = { ' ', ' ', ' ', ' ', ' ', 'A', 'B', 'C' };
+	static const u_char end_a[] = { 'A', 'B', 'C', 'A', 'A', 'A' };
+	char output[4096];
+	int status;
+
+	write_bytes("test_padrom1.bin", (const u_char *) "ABC", 3);
+	write_bytes("test_padrom2.bin", (const u_char *) "ABC", 3);
+	status = run_command_timed("../os9/os9 padrom 8 test_padrom1.bin test_padrom2.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	check_bytes("test_padrom1.bin", end_ff, sizeof(end_ff));
+	check_bytes("test_padrom2.bin", end_ff, sizeof(end_ff));
+
+	/* The right size already, so nothing changes. */
+	status = run_command_timed("../os9/os9 padrom 8 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	check_bytes("test_padrom1.bin", end_ff, sizeof(end_ff));
+
+	write_bytes("test_padrom1.bin", (const u_char *) "ABC", 3);
+	status = run_command_timed("../os9/os9 padrom -b -c=32 8 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	check_bytes("test_padrom1.bin", start_space, sizeof(start_space));
+
+	/* The options may follow, and -c takes any base. */
+	write_bytes("test_padrom1.bin", (const u_char *) "ABC", 3);
+	status = run_command_timed("../os9/os9 padrom 6 test_padrom1.bin -c0101", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	check_bytes("test_padrom1.bin", end_a, sizeof(end_a));
+
+	remove("test_padrom1.bin");
+	remove("test_padrom2.bin");
+}
+
+/* padrom pads a file in an OS-9 image as well. */
+void test_os9_padrom_in_image()
+{
+	static const u_char padded[] = { 0x00, 0x00, 0x00, 0x00, 'R', 'O', 'M' };
+	char rom[] = "ROM";
+	coco_file_stat fstat;
+	coco_path_id path;
+	u_char back[16];
+	u_int size;
+	error_code ec;
+	int status;
+
+	remove("test_padrom.dsk");
+	status = run_command_timed("../os9/os9 format -q test_padrom.dsk", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	memset(&fstat, 0, sizeof(fstat));
+	fstat.perms = FAP_READ | FAP_WRITE;
+	ec = _coco_create(&path, "test_padrom.dsk,ROM", FAM_WRITE, &fstat);
+	ASSERT_EQUALS(0, ec);
+	size = 3;
+	ec = _coco_write(path, rom, &size);
+	ASSERT_EQUALS(0, ec);
+	_coco_close(path);
+
+	status = run_command_timed("../os9/os9 padrom -b -c0 7 test_padrom.dsk,ROM", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+
+	ec = _coco_open(&path, "test_padrom.dsk,ROM", FAM_READ);
+	ASSERT_EQUALS(0, ec);
+	size = sizeof(back);
+	ec = _coco_read(path, back, &size);
+	ASSERT_EQUALS(0, ec);
+	_coco_close(path);
+	ASSERT_EQUALS(sizeof(padded), size);
+	ASSERT_EQUALS(0, memcmp(padded, back, sizeof(padded)));
+
+	remove("test_padrom.dsk");
+}
+
+/* A file bigger than the pad size, a pad size that isn't one and a file that
+   isn't there are all errors, named with the file, and the file is left as
+   it was. */
+void test_os9_padrom_errors()
+{
+	char output[4096];
+	int status;
+
+	/* EOS_PADROM is past 255, so it exits 1 rather than as 2. */
+	write_bytes("test_padrom1.bin", (const u_char *) "ABCDEF", 6);
+	status = run_command_timed("../os9/os9 padrom 4 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(1, status);
+	ASSERT("the file is named", strstr(output, "padrom: error 258 padding 'test_padrom1.bin'") != NULL);
+	ASSERT("the reason is given", strstr(output, "file is larger than pad size") != NULL);
+	check_bytes("test_padrom1.bin", (const u_char *) "ABCDEF", 6);
+
+	status = run_command_timed("../os9/os9 padrom 0 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("the reason is given", strstr(output, "illegal pad size '0'") != NULL);
+	status = run_command_timed("../os9/os9 padrom junk test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_IA, status);
+	status = run_command_timed("../os9/os9 padrom -3 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_IA, status);
+	check_bytes("test_padrom1.bin", (const u_char *) "ABCDEF", 6);
+
+	/* A pad character must be given, and fit in a byte. */
+	status = run_command_timed("../os9/os9 padrom -c 8 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("the reason is given", strstr(output, "-c needs a pad character") != NULL);
+	status = run_command_timed("../os9/os9 padrom -c= 8 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_IA, status);
+	status = run_command_timed("../os9/os9 padrom -c256 8 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("the reason is given", strstr(output, "pad character '256' is not 0 to 255") != NULL);
+	check_bytes("test_padrom1.bin", (const u_char *) "ABCDEF", 6);
+
+	/* The first file that fails stops the rest. */
+	remove("test_padrom_missing.bin");
+	write_bytes("test_padrom2.bin", (const u_char *) "AB", 2);
+	status = run_command_timed("../os9/os9 padrom 8 test_padrom_missing.bin test_padrom2.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT("the file is named", strstr(output, "error 216 padding 'test_padrom_missing.bin'") != NULL);
+	check_bytes("test_padrom2.bin", (const u_char *) "AB", 2);
+
+	/* No file, or no pad size, shows help. */
+	status = run_command_timed("../os9/os9 padrom", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("help", strstr(output, "Syntax: padrom") != NULL);
+	status = run_command_timed("../os9/os9 padrom 8", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("help", strstr(output, "Syntax: padrom") != NULL);
+
+	remove("test_padrom1.bin");
+	remove("test_padrom2.bin");
+}
+
+/* Padding more than one write's worth, an empty file, and a binary pad
+   character. */
+void test_os9_padrom_sizes()
+{
+	static u_char expected[600];
+	char output[4096];
+	int status;
+
+	memset(expected, 0xFF, sizeof(expected));
+	memcpy(expected, "XYZ", 3);
+	write_bytes("test_padrom1.bin", (const u_char *) "XYZ", 3);
+	status = run_command_timed("../os9/os9 padrom 600 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	check_bytes("test_padrom1.bin", expected, sizeof(expected));
+
+	memset(expected, 0xFF, sizeof(expected));
+	memcpy(expected + sizeof(expected) - 3, "XYZ", 3);
+	write_bytes("test_padrom1.bin", (const u_char *) "XYZ", 3);
+	status = run_command_timed("../os9/os9 padrom -b 600 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	check_bytes("test_padrom1.bin", expected, sizeof(expected));
+
+	/* An empty file is all padding, at either end. */
+	memset(expected, 'A', 5);
+	write_bytes("test_padrom1.bin", expected, 0);
+	status = run_command_timed("../os9/os9 padrom -b -c%1000001 5 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	check_bytes("test_padrom1.bin", expected, 5);
+	write_bytes("test_padrom1.bin", expected, 0);
+	status = run_command_timed("../os9/os9 padrom -c65 5 test_padrom1.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	check_bytes("test_padrom1.bin", expected, 5);
+
+	remove("test_padrom1.bin");
+}
+
+/* Padding past what an image can hold is reported, not ignored. */
+void test_os9_padrom_disk_full()
+{
+	char output[4096];
+	int status;
+
+	remove("test_padrom_full.dsk");
+	status = run_command_timed("../os9/os9 format -q -t2 test_padrom_full.dsk", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	write_bytes("test_padrom1.bin", (const u_char *) "AB", 2);
+	status = run_command_timed("../os9/os9 copy test_padrom1.bin test_padrom_full.dsk,AB", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+
+	status = run_command_timed("../os9/os9 padrom 100000 test_padrom_full.dsk,AB", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_DF, status);
+	ASSERT("the file is named", strstr(output, "error 248 padding 'test_padrom_full.dsk,AB'") != NULL);
+
+	remove("test_padrom_full.dsk");
+	remove("test_padrom1.bin");
+}
+
+/* TSPadROM refuses a negative pad size rather than padding nearly 4 GiB. */
+void test_os9_padrom_library_negative_size()
+{
+	error_code ec;
+
+	write_bytes("test_padrom1.bin", (const u_char *) "AB", 2);
+	ec = TSPadROM("test_padrom1.bin", -1, 0, 0);
+	ASSERT_EQUALS(EOS_IA, ec);
+	ec = TSPadROM("test_padrom1.bin", -1, 0, 1);
+	ASSERT_EQUALS(EOS_IA, ec);
+	check_bytes("test_padrom1.bin", (const u_char *) "AB", 2);
+	remove("test_padrom1.bin");
+}
+
+/* Run modbust on bytes, giving its status and output. */
+static int run_modbust(const u_char *bytes, size_t size, char *output, size_t capacity)
+{
+	write_bytes("test_modbust.bin", bytes, size);
+
+	return run_command_timed("../os9/os9 modbust test_modbust.bin", 5, output, capacity);
+}
+
+/* Modules whose header can't be right are refused, without a crash and
+   without a file for them; the modules before them are still busted. */
+void test_os9_modbust_bad_modules()
+{
+	static const u_char good[] = {
+		0x87, 0xCD, 0x00, 0x10, 0x00, 0x0D, 0x11, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'T', 'M', 0x80 | 'G'
+	};
+	/* M$Size of 2, smaller than the header. */
+	static const u_char tiny[] = { 0x87, 0xCD, 0x00, 0x02, 0x41, 0x42, 0x43, 0x44 };
+	/* M$Size of 64, but 16 bytes in the file. */
+	static const u_char cut[] = {
+		0x87, 0xCD, 0x00, 0x40, 0x00, 0x0D, 0x11, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'T', 'M', 0x80 | 'C'
+	};
+	/* M$Name past the end of the module. */
+	static const u_char far_name[] = {
+		0x87, 0xCD, 0x00, 0x10, 0x01, 0x00, 0x11, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'T', 'M', 0x80 | 'F', 'X', 0x80 | 'Y'
+	};
+	/* M$Name inside the header. */
+	static const u_char header_name[] = {
+		0x87, 0xCD, 0x00, 0x10, 0x00, 0x02, 0x11, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'T', 'M', 0x80 | 'H'
+	};
+	/* A name with no last byte before the module ends. */
+	static const u_char unended[] = {
+		0x87, 0xCD, 0x00, 0x10, 0x00, 0x0D, 0x11, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'T', 'M', 'U', 0x80 | 'X'
+	};
+	/* A name that would leave the current directory. */
+	static const u_char path_name[] = {
+		0x87, 0xCD, 0x00, 0x12, 0x00, 0x0D, 0x11, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'.', '.', '/', 'T', 0x80 | 'P'
+	};
+	static const u_char dot_dot[] = {
+		0x87, 0xCD, 0x00, 0x0F, 0x00, 0x0D, 0x11, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'.', 0x80 | '.'
+	};
+	/* An OS-9/68K size near 4 GiB. */
+	static const u_char huge_osk[] = {
+		0x4A, 0xFC, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xF0, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x10, 'T', 'M', 'K', 0x00
+	};
+	/* An OS-9/68K name with no zero byte to end it. */
+	static const u_char unended_osk[] = {
+		0x4A, 0xFC, 0x00, 0x01, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x10, 'T', 'M', 'K', 0x80 | 'Z'
+	};
+	static const struct
+	{
+		const u_char *bytes;
+		size_t size;
+		int status;
+		const char *message;
+	} bad[] = {
+		{ tiny, sizeof(tiny), EOS_BMID, "says it is 2 bytes, smaller than its header" },
+		{ cut, sizeof(cut), EOS_EOF, "is cut short: it says it is 64 bytes, but only 16 are left" },
+		{ cut, 3, EOS_EOF, "is cut short" },
+		{ far_name, sizeof(far_name), EOS_BMID, "has no name inside it" },
+		{ header_name, sizeof(header_name), EOS_BMID, "has no name inside it" },
+		{ unended, sizeof(unended) - 1, EOS_BMID, "has no name inside it" },
+		{ path_name, sizeof(path_name), EOS_BPNAM, "is named '../TP', which can't be a file name" },
+		{ dot_dot, sizeof(dot_dot), EOS_BPNAM, "is named '..', which can't be a file name" },
+		{ huge_osk, sizeof(huge_osk), EOS_EOF, "is cut short" },
+		{ unended_osk, sizeof(unended_osk), EOS_BMID, "has no name inside it" },
+	};
+	u_char merged[sizeof(good) + 64];
+	char output[4096];
+	char expected[128];
+	int status;
+	int length;
+	size_t i;
+
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+	{
+		/* The good module goes first, so the bad one is at offset 16. */
+		remove("TMG");
+		memcpy(merged, good, sizeof(good));
+		memcpy(merged + sizeof(good), bad[i].bytes, bad[i].size);
+		status = run_modbust(merged, sizeof(good) + bad[i].size, output, sizeof(output));
+		ASSERT_EQUALS(bad[i].status, status);
+		length = snprintf(expected, sizeof(expected), "the module at offset 16 of 'test_modbust.bin' %s",
+				  bad[i].message);
+		ASSERT_EQUALS(1, length > 0 && (size_t) length < sizeof(expected));
+		ASSERT("the reason is given", strstr(output, expected) != NULL);
+		check_bytes("TMG", good, sizeof(good));
+	}
+
+	/* None of the bad ones made a file. */
+	ASSERT_EQUALS(0, image_exists("TMC"));
+	ASSERT_EQUALS(0, image_exists("TMH"));
+	ASSERT_EQUALS(0, image_exists("TP"));
+	ASSERT_EQUALS(0, image_exists("TMK"));
+
+	remove("TMG");
+	remove("test_modbust.bin");
+}
+
+/* A module that can't be written out is an error, not a success. */
+void test_os9_modbust_create_error()
+{
+	static const u_char module[] = {
+		0x87, 0xCD, 0x00, 0x13, 0x00, 0x0D, 0x11, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'T', 'M', 'B', 'D', 'I', 0x80 | 'R'
+	};
+	char output[4096];
+	int status;
+
+	rmdir("TMBDIR");
+	status = mkdir("TMBDIR", 0755);
+	ASSERT_EQUALS(0, status);
+	status = run_modbust(module, sizeof(module), output, sizeof(output));
+	ASSERT("refused", status != 0 && status != COMMAND_CRASHED && status != COMMAND_TIMED_OUT);
+	ASSERT("the module is named", strstr(output, "creating 'TMBDIR'") != NULL);
+
+	rmdir("TMBDIR");
+	remove("test_modbust.bin");
+}
+
+/* Modules can be busted from a file in an OS-9 image, and a byte left over
+   after the last module is ignored. */
+void test_os9_modbust_from_image()
+{
+	static const u_char module[] = {
+		0x87, 0xCD, 0x00, 0x10, 0x00, 0x0D, 0x11, 0x81, 0x00, 0x00, 0x0D, 0x00, 0x00,
+		'T', 'M', 0x80 | 'I', 0x55
+	};
+	char output[4096];
+	int status;
+
+	remove("test_modbust.dsk");
+	remove("TMI");
+	status = run_command_timed("../os9/os9 format -q test_modbust.dsk", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	write_bytes("test_modbust.bin", module, sizeof(module));
+	status = run_command_timed("../os9/os9 copy test_modbust.bin test_modbust.dsk,MERGED", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+
+	status = run_command_timed("../os9/os9 modbust test_modbust.dsk,MERGED", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("it is named", strstr(output, "Busting module TMI...") != NULL);
+	check_bytes("TMI", module, sizeof(module) - 1);
+
+	remove("TMI");
+	remove("test_modbust.bin");
+	remove("test_modbust.dsk");
+}
+
+/* id reports a name too long to open, and an image that is not a disk,
+   without showing anything. */
+void test_os9_id_bad_images()
+{
+	static char command[512];
+	char output[4096];
+	int status;
+
+	strcpy(command, "../os9/os9 id ");
+	memset(command + strlen(command), 'x', 300);
+	command[14 + 300] = '\0';
+	status = run_command_timed(command, 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+	ASSERT("the reason is given", strstr(output, "is too long") != NULL);
+
+	/* The error is given once, by id, and once by os9 with its text. */
+	write_filled("test_id_short.dsk", 0, 100);
+	status = run_command_timed("../os9/os9 id test_id_short.dsk", 5, output, sizeof(output));
+	ASSERT("refused", status != 0 && status != COMMAND_CRASHED && status != COMMAND_TIMED_OUT);
+	ASSERT_EQUALS(1, count_text(output, "id: error"));
+	ASSERT("nothing is shown", strstr(output, "LSN0 Information:") == NULL);
+
+	remove("test_id_short.dsk");
+}
+
+/* A disk name that fills its 32 bytes, with no last byte marked, is shown
+   whole and no further. */
+void test_os9_id_full_name()
+{
+	u_char lsn0[256];
+	char output[4096];
+	char expected[64];
+	FILE *fp;
+	int status;
+	long got;
+
+	remove("test_id_name.dsk");
+	status = run_command_timed("../os9/os9 format -q test_id_name.dsk", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	got = read_file("test_id_name.dsk", lsn0, sizeof(lsn0));
+	ASSERT_EQUALS(256, got);
+	memset(lsn0 + 0x1F, 'N', 32);	/* DD.NAM */
+	lsn0[0x3F] = 'Q';	/* the byte after it, in DD.OPT */
+	fp = fopen("test_id_name.dsk", "r+b");
+	ASSERT("open the image", fp != NULL);
+	fwrite(lsn0, 1, sizeof(lsn0), fp);
+	fclose(fp);
+
+	status = run_command_timed("../os9/os9 id test_id_name.dsk", 5, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	strcpy(expected, "  Disk name       :   ");
+	memset(expected + strlen(expected), 'N', 32);
+	strcpy(expected + 22 + 32, "\n");
+	ASSERT("the whole name and no more", strstr(output, expected) != NULL);
+
+	remove("test_id_name.dsk");
+}
+
+/* Give an OS-9/6809 module of size bytes its ID, size, header parity and
+   CRC; the rest of it is the caller's. */
+static void seal_os9_module(u_char *module, u_int size)
+{
+	u_char crc[3] = { 0xFF, 0xFF, 0xFF };
+	u_char parity = 0;
+	int i;
+
+	module[0] = 0x87;
+	module[1] = 0xCD;
+	module[2] = (u_char) (size >> 8);
+	module[3] = (u_char) size;
+	for (i = 0; i < 8; i++)
+		parity ^= module[i];
+	module[8] = (u_char) ~parity;
+	_os9_crc_compute(module, size - 3, crc);
+	module[size - 3] = (u_char) ~crc[0];
+	module[size - 2] = (u_char) ~crc[1];
+	module[size - 1] = (u_char) ~crc[2];
+}
+
+/* The same for an OS-9/68K module, whose header is 48 bytes. */
+static void seal_osk_module(u_char *module, u_int size)
+{
+	u_char crc[3] = { 0xFF, 0xFF, 0xFF };
+	unsigned int parity = 0;
+	int i;
+
+	module[0] = 0x4A;
+	module[1] = 0xFC;
+	module[4] = (u_char) (size >> 24);
+	module[5] = (u_char) (size >> 16);
+	module[6] = (u_char) (size >> 8);
+	module[7] = (u_char) size;
+	for (i = 0; i < 46; i += 2)
+		parity ^= (module[i] << 8) | module[i + 1];
+	parity = ~parity & 0xFFFF;
+	module[46] = (u_char) (parity >> 8);
+	module[47] = (u_char) parity;
+	_os9_crc_compute(module, size - 3, crc);
+	module[size - 3] = (u_char) ~crc[0];
+	module[size - 2] = (u_char) ~crc[1];
+	module[size - 1] = (u_char) ~crc[2];
+}
+
+/* A 6809 program module named TPROG, edition 7, of 21 bytes. */
+static u_int make_os9_program(u_char *module)
+{
+	static const u_char body[] = {
+		0, 0, 0, 0, 0x00, 0x0D, 0x11, 0x81, 0,
+		0x00, 0x12, 0x01, 0x00,			/* exec, mem */
+		'T', 'P', 'R', 'O', 0x80 | 'G', 7,	/* name, edition */
+		0, 0, 0					/* CRC */
+	};
+
+	memcpy(module, body, sizeof(body));
+	seal_os9_module(module, sizeof(body));
+
+	return sizeof(body);
+}
+
+/* A 6809 device descriptor named TDESC, for RBF and TDRV. */
+static u_int make_os9_descriptor(u_char *module)
+{
+	static const u_char body[] = {
+		0, 0, 0, 0, 0x00, 0x13, 0xF1, 0x81, 0,
+		0x00, 0x19, 0x00, 0x1C,			/* fmgr, driver */
+		0xFF, 0xFF, 0xC0, 0x00, 0x01, 0x01,	/* mode, port, opt, dtype */
+		'T', 'D', 'E', 'S', 0x80 | 'C', 3,	/* name, edition */
+		'R', 'B', 0x80 | 'F',			/* file manager */
+		'T', 'D', 'R', 0x80 | 'V',		/* driver */
+		0, 0, 0
+	};
+
+	memcpy(module, body, sizeof(body));
+	seal_os9_module(module, sizeof(body));
+
+	return sizeof(body);
+}
+
+/* An OS-9/68K program module named TOSK, of size bytes (at least 80). */
+static u_int make_osk_program(u_char *module, u_int size)
+{
+	memset(module, 0, size);
+	module[3] = 0x01;			/* M$SysRev */
+	module[9] = 0x02;			/* M$Owner 0.2 */
+	module[11] = 0x05;
+	module[15] = 0x48;			/* M$Name */
+	module[16] = 0x05;			/* M$Accs: owner and group read/execute */
+	module[17] = 0x55;
+	module[18] = Prgrm;			/* M$Type */
+	module[19] = Objct;			/* M$Lang */
+	module[20] = 0x80;			/* M$Attr: sharable */
+	module[21] = 0x01;
+	module[23] = 0x0C;			/* M$Edit 12 */
+	module[0x33] = 0x50;			/* M$Exec */
+	module[0x3B] = 0x40;			/* M$Mem */
+	module[0x3F] = 0x80;			/* M$Stack */
+	memcpy(module + 0x48, "TOSK", 5);
+	seal_osk_module(module, size);
+
+	return size;
+}
+
+/* Run ident with options on bytes, giving its status and output. */
+static int run_ident(const char *options, const u_char *bytes, size_t size, char *output, size_t capacity)
+{
+	char command[128];
+	int length;
+
+	write_bytes("test_ident.bin", bytes, size);
+	length = snprintf(command, sizeof(command), "../os9/os9 ident %s test_ident.bin", options);
+	if (length < 0 || (size_t) length >= sizeof(command))
+		return -100;
+
+	return run_command_timed(command, 5, output, capacity);
+}
+
+/* ident shows each 6809 module of a merged file, fully or with -s. */
+void test_os9_ident_6809_modules()
+{
+	static u_char merged[256];
+	static char output[8192];
+	u_int size;
+	int status;
+
+	size = make_os9_program(merged);
+	size += make_os9_descriptor(merged + size);
+
+	status = run_ident("", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the program", strstr(output, "Header for : TPROG\n") != NULL);
+	ASSERT("its size", strstr(output, "Module size: $16  #22\n") != NULL);
+	ASSERT("its exec", strstr(output, "Exec. off  : $0012  #18\n") != NULL);
+	ASSERT("its data", strstr(output, "Data size  : $0100  #256\n") != NULL);
+	ASSERT("its edition", strstr(output, "Edition    : $07  #7\n") != NULL);
+	ASSERT("its kind", strstr(output, "Prog mod, 6809 Obj, re-ent, R/O\n") != NULL);
+	ASSERT("the descriptor", strstr(output, "Header for : TDESC\n") != NULL);
+	ASSERT("its file manager", strstr(output, "File Mgr   : RBF\n") != NULL);
+	ASSERT("its driver", strstr(output, "Driver     : TDRV\n") != NULL);
+	ASSERT("its edition", strstr(output, "Edition    : $03  #3\n") != NULL);
+	ASSERT("its kind", strstr(output, "Device Descriptor mod, 6809 Obj, re-ent, R/O\n") != NULL);
+	ASSERT_EQUALS(2, count_text(output, "(Good)"));
+
+	status = run_ident("-s", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("short program", strstr(output, "    7 $11 $") != NULL && strstr(output, " . TPROG\n") != NULL);
+	ASSERT("short descriptor", strstr(output, "    3 $F1 $") != NULL && strstr(output, " . TDESC\n") != NULL);
+
+	/* A wrong CRC is shown, with the one it should be. */
+	merged[20] ^= 0x01;
+	status = run_ident("", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the mismatch", strstr(output, "(Mismatch calculated: $") != NULL);
+	status = run_ident("-s", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("marked", strstr(output, " ? TPROG\n") != NULL);
+
+	remove("test_ident.bin");
+}
+
+/* ident shows an OS-9/68K module, fully or with -s, and one bigger than
+   64K, which once ran past ident's buffer. */
+void test_os9_ident_68k_modules()
+{
+	static u_char module[70000];
+	static char output[8192];
+	int status;
+
+	make_osk_program(module, 96);
+	status = run_ident("", module, 96, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the name", strstr(output, "Header for :      TOSK\n") != NULL);
+	ASSERT("the size", strstr(output, "Module size:      $60           #96\n") != NULL);
+	ASSERT("the owner", strstr(output, "Owner:            2.5\n") != NULL);
+	ASSERT("the CRC", strstr(output, "Good CRC\n") != NULL);
+	ASSERT("the edition", strstr(output, "Edition:          $C            #12\n") != NULL);
+	ASSERT("the permissions", strstr(output, "Permission:       $555          -----e-r-e-r-e-r\n") != NULL);
+	ASSERT("the exec", strstr(output, "Exec. off:        $50           #80\n") != NULL);
+	ASSERT("the stack", strstr(output, "Stack size:       $80           #128\n") != NULL);
+	ASSERT("its kind", strstr(output, "Prog Mod, 68000 obj, Sharable\n") != NULL);
+
+	status = run_ident("-s", module, 96, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("short", strncmp(output, "   12 $0101 $", 13) == 0 && strstr(output, " . TOSK\n") != NULL);
+	ASSERT_EQUALS(1, count_lines(output));
+
+	/* Types and languages past the tables are shown as such. */
+	module[18] = 0x20;
+	module[19] = 0x30;
+	seal_osk_module(module, 96);
+	status = run_ident("", module, 96, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("unknown kind", strstr(output, "\n???, ???, Sharable\n") != NULL);
+
+	make_osk_program(module, sizeof(module));
+	status = run_ident("", module, sizeof(module), output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the big one", strstr(output, "Module size:      $11170        #70000\n") != NULL);
+	ASSERT("its CRC", strstr(output, "Good CRC\n") != NULL);
+
+	remove("test_ident.bin");
+}
+
+/* Damaged modules stop ident with an error, after the good ones before
+   them, and never take it past the file. */
+void test_os9_ident_bad_modules()
+{
+	static u_char merged[512];
+	static char output[8192];
+	u_int good, size;
+	int status;
+
+	good = make_os9_program(merged);
+
+	/* A broken header parity. */
+	size = good + make_os9_program(merged + good);
+	merged[good + 8] ^= 0x01;
+	status = run_ident("", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BMID, status);
+	ASSERT_EQUALS(1, count_text(output, "Header for : TPROG"));
+	ASSERT("the parity", strstr(output, "Bad header parity.  Expected 0xFF, got 0x") != NULL);
+
+	/* A size smaller than the header, with good parity. */
+	make_os9_program(merged + good);
+	merged[good + 2] = 0;
+	merged[good + 3] = 4;
+	merged[good + 8] = 0;
+	merged[good + 8] = (u_char) ~(merged[good] ^ merged[good + 1] ^ merged[good + 2] ^ merged[good + 3] ^
+			   merged[good + 4] ^ merged[good + 5] ^ merged[good + 6] ^ merged[good + 7]);
+	status = run_ident("", merged, size, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BMID, status);
+	ASSERT("too small", strstr(output, "the module at offset 22 of test_ident.bin says it is 4 bytes") != NULL);
+
+	/* A module the file cuts short, in its body and in its header. */
+	make_os9_program(merged + good);
+	status = run_ident("", merged, size - 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("short", strstr(output, "Module short.  Expected 0x0016, got 0x0011") != NULL);
+	status = run_ident("", merged, good + 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("short header", strstr(output, "is cut short in its header") != NULL);
+
+	/* A 68K module with a broken parity, and one the file cuts short. */
+	make_osk_program(merged + good, 96);
+	merged[good + 47] ^= 0x01;
+	status = run_ident("", merged, good + 96, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BMID, status);
+	ASSERT("the 68K parity", strstr(output, "Bad header parity.  Expected 0xFFFF, got 0x") != NULL);
+	make_osk_program(merged + good, 96);
+	status = run_ident("", merged, good + 60, output, sizeof(output));
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("short 68K", strstr(output, "Module short.  Expected 0x0060, got 0x003C") != NULL);
+
+	/* A name offset past the module is shown as "?", not read. */
+	merged[good + 4] = 0x7F;
+	merged[good + 5] = 0xF0;
+	merged[good + 8] = 0;
+	seal_os9_module(merged + good, 22);
+	merged[good + 4] = 0x7F;
+	merged[good + 5] = 0xF0;
+	merged[good + 8] = (u_char) ~(merged[good] ^ merged[good + 1] ^ merged[good + 2] ^ merged[good + 3] ^
+			   merged[good + 4] ^ merged[good + 5] ^ merged[good + 6] ^ merged[good + 7]);
+	status = run_ident("", merged, good + 22, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("no name", strstr(output, "Header for : ?\n") != NULL);
+
+	/* What isn't a module ends the list without an error. */
+	memset(merged + good, 0, 8);
+	status = run_ident("", merged, good + 8, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the module first", strstr(output, "Header for : TPROG") != NULL);
+	ASSERT("then the rest", strstr(output, "Not OS9 module, skipping.") != NULL);
+
+	/* A file that isn't there is reported once. */
+	remove("test_ident_missing.bin");
+	status = run_command_timed("../os9/os9 ident test_ident_missing.bin", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT_EQUALS(1, count_text(output, "ident: error 216 opening file test_ident_missing.bin"));
+
+	remove("test_ident.bin");
+}
+
+#define DCHECK_IMAGE	"test_dcheck.dsk"
+
+/* Write bytes into the dcheck image at offset. */
+static void dcheck_poke(long offset, const void *bytes, size_t size)
+{
+	FILE *fp = fopen(DCHECK_IMAGE, "r+b");
+
+	ASSERT("the image exists", fp != NULL);
+	fseek(fp, offset, SEEK_SET);
+	fwrite(bytes, 1, size, fp);
+	fclose(fp);
+}
+
+/* A full sized image, with format's options, holding A and B of 300 bytes
+   each and an empty directory D. */
+static void dcheck_image(const char *options)
+{
+	u_char data[300];
+	char command[128];
+	int status, length;
+
+	memset(data, 'x', sizeof(data));
+	write_bytes("test_dcheck.bin", data, sizeof(data));
+	remove(DCHECK_IMAGE);
+	length = snprintf(command, sizeof(command), "../os9/os9 format -q -e %s " DCHECK_IMAGE, options);
+	ASSERT_EQUALS(1, length > 0 && (size_t) length < sizeof(command));
+	status = run_command_timed(command, 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 copy test_dcheck.bin " DCHECK_IMAGE ",A", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 copy test_dcheck.bin " DCHECK_IMAGE ",B", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 makdir " DCHECK_IMAGE ",D", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	remove("test_dcheck.bin");
+}
+
+/* A file's descriptor LSN and its first segment. */
+static void dcheck_file(const char *name, u_int *fd_lsn, fd_stats *fd)
+{
+	char pathlist[64];
+	int length;
+	os9_path_id p;
+
+	length = snprintf(pathlist, sizeof(pathlist), DCHECK_IMAGE ",%s", name);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(pathlist));
+	ASSERT_EC(0, _os9_open(&p, pathlist, strcmp(name, "D") == 0 ? FAM_DIR | FAM_READ : FAM_READ));
+	*fd_lsn = p->pl_fd_lsn;
+	ASSERT_EC(0, _os9_gs_fd(p, sizeof(*fd), fd));
+	ASSERT_EC(0, _os9_close(p));
+}
+
+/* Write a file descriptor back. */
+static void dcheck_put_fd(u_int fd_lsn, const fd_stats *fd)
+{
+	dcheck_poke((long) fd_lsn * 256, fd, sizeof(*fd));
+}
+
+/* Run dcheck with options on the image. */
+static int dcheck_run(const char *options, char *output, size_t capacity)
+{
+	char command[128];
+	int length = snprintf(command, sizeof(command), "../os9/os9 dcheck %s " DCHECK_IMAGE, options);
+
+	if (length < 0 || (size_t) length >= sizeof(command))
+		return -100;
+
+	return run_command_timed(command, 10, output, capacity);
+}
+
+/* Two files sharing sectors, on a disk of 2 sector clusters: -p names both
+   files for each shared sector, -b hides the lines for sectors that are
+   allocated but unused, and -s shows only the counts. */
+void test_os9_dcheck_shared_sectors()
+{
+	static char output[65536];
+	char expected[128];
+	int length;
+	fd_stats a, b;
+	u_int a_lsn, b_lsn, shared;
+	int status;
+
+	dcheck_image("-c2");
+	dcheck_file("A", &a_lsn, &a);
+	dcheck_file("B", &b_lsn, &b);
+	shared = int3(a.fd_seg[0].lsn);
+	memcpy(b.fd_seg[0].lsn, a.fd_seg[0].lsn, 3);
+	dcheck_put_fd(b_lsn, &b);
+
+	status = dcheck_run("-p", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("2 sector clusters", strstr(output, "2 sectors per cluster\n") != NULL);
+	length = snprintf(expected, sizeof(expected), "Sector $%6.6X was previously allocated\n", shared);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(expected));
+	ASSERT("the shared sector", strstr(output, expected) != NULL);
+	ASSERT("each of its sectors", strstr(output, "3 previously allocated cluster found\n") != NULL);
+	ASSERT("the pathlists", strstr(output, "\nPathlists for questionable clusters\n") != NULL);
+	length = snprintf(expected, sizeof(expected), "Sector $%6.6X in path: " DCHECK_IMAGE ",./A\n", shared);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(expected));
+	ASSERT("A is named", strstr(output, expected) != NULL);
+	length = snprintf(expected, sizeof(expected), "Sector $%6.6X in path: " DCHECK_IMAGE ",./B\n", shared);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(expected));
+	ASSERT("B is named", strstr(output, expected) != NULL);
+	ASSERT("each once", count_text(output, expected) == 1);
+	ASSERT("B's own sectors are unused", strstr(output, ") in allocation map but not in file structure\n") != NULL);
+	ASSERT("damaged", strstr(output, "file structure is NOT intact\n") != NULL);
+	ASSERT("the directories", strstr(output, "2 directories\n") != NULL);
+	ASSERT("the files", strstr(output, "2 files\n") != NULL);
+
+	status = dcheck_run("-b", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("no unused lines", strstr(output, ") in allocation map but not in file structure\n") == NULL);
+	ASSERT("still counted", strstr(output, "\n3 clusters in allocation map but not in file structure\n") != NULL);
+	ASSERT("no pathlists without -p", strstr(output, "Pathlists") == NULL);
+
+	status = dcheck_run("-s", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("no summary", strstr(output, "previously allocated cluster found") == NULL);
+	ASSERT("the counts", strstr(output, "2 directories\n2 files\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+}
+
+/* Sectors in the file structure but not the allocation map are named by -p
+   with their sector numbers, not their cluster numbers, file descriptors
+   included. */
+void test_os9_dcheck_unallocated_paths()
+{
+	static char output[65536];
+	char expected[128];
+	int length;
+	os9_path_id p;
+	fd_stats a;
+	u_int a_lsn, data;
+	int status;
+
+	dcheck_image("-c2");
+	dcheck_file("A", &a_lsn, &a);
+	data = int3(a.fd_seg[0].lsn);
+	ASSERT_EC(0, _os9_open(&p, DCHECK_IMAGE ",@", FAM_READ | FAM_WRITE));
+	_os9_delbit(p->bitmap, data / 2, 1);
+	_os9_delbit(p->bitmap, a_lsn / 2, 1);
+	ASSERT_EC(0, _os9_close(p));
+
+	status = dcheck_run("-p", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	length = snprintf(expected, sizeof(expected), "Sector $%6.6X in path: " DCHECK_IMAGE ",./A\n", data);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(expected));
+	ASSERT("the data sector", strstr(output, expected) != NULL);
+	length = snprintf(expected, sizeof(expected), "Sector $%6.6X in path: " DCHECK_IMAGE ",./A\n", a_lsn);
+	ASSERT("it fits", length > 0 && (size_t) length < sizeof(expected));
+	ASSERT("the file descriptor", strstr(output, expected) != NULL);
+	ASSERT("damaged", strstr(output, "file structure is NOT intact\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+}
+
+/* A sector number at or past the end of the disk is reported, and dcheck
+   neither reads nor marks past it. */
+void test_os9_dcheck_past_the_end()
+{
+	static char output[65536];
+	const u_char end[3] = { 0x00, 0x02, 0x76 };	/* 630, the first past the end */
+	fd_stats b, d;
+	u_int b_lsn, d_lsn;
+	long offset;
+	int status;
+
+	dcheck_image("");
+	offset = os9_entry_offset(DCHECK_IMAGE ",.", "A");
+	ASSERT("A's entry", offset >= 0);
+	dcheck_poke(offset + D_NAMELEN, end, sizeof(end));
+
+	dcheck_file("B", &b_lsn, &b);
+	_int3(629, b.fd_seg[0].lsn);
+	_int2(2, b.fd_seg[0].num);
+	dcheck_put_fd(b_lsn, &b);
+
+	dcheck_file("D", &d_lsn, &d);
+	_int3(630, d.fd_seg[0].lsn);
+	dcheck_put_fd(d_lsn, &d);
+
+	status = dcheck_run("", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("A's entry", strstr(output, "File: " DCHECK_IMAGE ",./A, contains bad LSN\n") != NULL);
+	ASSERT("B's segment", strstr(output, "*** Bad FD segment ($000275-$000277) for file: " DCHECK_IMAGE ",./B") != NULL);
+	ASSERT("D's segment", strstr(output, "File descriptor for directory " DCHECK_IMAGE ",./D is bad") != NULL);
+	ASSERT("three bad", strstr(output, "3 bad file descriptor sector\n") != NULL);
+	ASSERT("damaged", strstr(output, "file structure is NOT intact\n") != NULL);
+	ASSERT("to the end", strstr(output, "2 directories\n1 files\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+}
+
+/* On an image shorter than its disk, a file descriptor past the image's end
+   is reported as unreadable rather than ending dcheck. */
+void test_os9_dcheck_short_image()
+{
+	static char output[65536];
+	const u_char lsn[3] = { 0x00, 0x02, 0x58 };	/* 600 */
+	long offset;
+	int status;
+
+	remove(DCHECK_IMAGE);
+	write_bytes("test_dcheck.bin", (const u_char *) "hello", 5);
+	status = run_command_timed("../os9/os9 format -q " DCHECK_IMAGE, 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 copy test_dcheck.bin " DCHECK_IMAGE ",H", 5, NULL, 0);
+	ASSERT_EQUALS(0, status);
+	offset = os9_entry_offset(DCHECK_IMAGE ",.", "H");
+	ASSERT("H's entry", offset >= 0);
+	dcheck_poke(offset + D_NAMELEN, lsn, sizeof(lsn));
+
+	status = dcheck_run("", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("reported", strstr(output, "File: " DCHECK_IMAGE ",./H, its file descriptor at $000258 can't be read\n") != NULL);
+	ASSERT("to the end", strstr(output, "1 bad file descriptor sector\n") != NULL && strstr(output, "1 directory\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+	remove("test_dcheck.bin");
+}
+
+/* A volume name or a directory entry's name that fills its field without a
+   last byte marked is read to the end of the field and no further. */
+void test_os9_dcheck_unended_names()
+{
+	static char output[65536];
+	u_char name[D_NAMELEN];
+	u_char volume[32];
+	char expected[128];
+	long offset;
+	int status;
+
+	dcheck_image("");
+	memset(volume, 'V', sizeof(volume));
+	dcheck_poke(0x1F, volume, sizeof(volume));
+	offset = os9_entry_offset(DCHECK_IMAGE ",.", "A");
+	ASSERT("A's entry", offset >= 0);
+	memset(name, 'N', sizeof(name));
+	dcheck_poke(offset, name, sizeof(name));
+
+	status = dcheck_run("", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	strcpy(expected, "Volume - '");
+	memset(expected + 10, 'V', 32);
+	strcpy(expected + 42, "' in file: " DCHECK_IMAGE "\n");
+	ASSERT("the volume", strstr(output, expected) != NULL);
+	ASSERT("intact", strstr(output, "file structure is intact\n") != NULL);
+	ASSERT("both files", strstr(output, "2 files\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+}
+
+/* A file rather than a disk, a name too long, an image that isn't there and
+   a cluster size of 0 are errors, each reported once. */
+void test_os9_dcheck_errors()
+{
+	static char output[65536];
+	static char command[512];
+	const u_char zero[2] = { 0, 0 };
+	int status;
+
+	dcheck_image("");
+	status = dcheck_run("", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("intact", strstr(output, "file structure is intact\n") != NULL);
+
+	status = run_command_timed("../os9/os9 dcheck " DCHECK_IMAGE ",A", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+	ASSERT_EQUALS(1, count_text(output, "only OS-9 disks"));
+
+	strcpy(command, "../os9/os9 dcheck ");
+	memset(command + 18, 'x', 300);
+	command[18 + 300] = '\0';
+	status = run_command_timed(command, 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+	ASSERT("too long", strstr(output, "is too long") != NULL);
+
+	remove("test_dcheck_missing.dsk");
+	status = run_command_timed("../os9/os9 dcheck test_dcheck_missing.dsk", 5, output, sizeof(output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT_EQUALS(1, count_text(output, "dcheck: error 216"));
+
+	dcheck_poke(6, zero, sizeof(zero));	/* DD.BIT */
+	status = dcheck_run("", output, sizeof(output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("the reason", strstr(output, "Sectors per cluster cannot be zero.\n") != NULL);
+
+	remove(DCHECK_IMAGE);
+}
+
+#define OS9_RENAME_IMAGE "test_os9_rename.dsk"
+
+/* Write a small file onto an OS-9 image. */
+static void os9_small_file(const char *pathlist)
+{
+	os9_path_id path;
+	u_int size = 6;
+
+	ASSERT_EC(0, _os9_create(&path, (char *) pathlist, FAM_WRITE, FAP_READ | FAP_WRITE));
+	ASSERT_EC(0, _os9_write(path, "hello\r", &size));
+	ASSERT_EC(0, _os9_close(path));
+}
+
+/* rename gives a file or directory a new name, refuses a name already used
+   in any case, and leaves the file as it was when it refuses. */
+void test_os9_rename_command()
+{
+	int status;
+	FILE *fp;
+
+	remove(OS9_RENAME_IMAGE);
+	ASSERT_EC(0, system("../os9/os9 format -q " OS9_RENAME_IMAGE " > /dev/null 2>&1"));
+	os9_small_file(OS9_RENAME_IMAGE ",FIRST");
+	os9_small_file(OS9_RENAME_IMAGE ",SECOND");
+	ASSERT_EC(0, _os9_makdir(OS9_RENAME_IMAGE ",SUBDIR"));
+	os9_small_file(OS9_RENAME_IMAGE ",SUBDIR/INSIDE");
+
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST SECOND", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_FAE, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST second", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_FAE, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST SUBDIR", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_FAE, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",MISSING THIRD", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST bad/name", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST .", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	status = run_command_timed("../os9/os9 rename -x " OS9_RENAME_IMAGE ",FIRST THIRD", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+
+	status = run_command_timed("../os9/os9 dir " OS9_RENAME_IMAGE, 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("refusals left FIRST", strstr(os9_dir_output, "FIRST") != NULL);
+	ASSERT("refusals made no THIRD", strstr(os9_dir_output, "THIRD") == NULL);
+
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",FIRST third", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 rename " OS9_RENAME_IMAGE ",SUBDIR NEWDIR", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../os9/os9 dir " OS9_RENAME_IMAGE, 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the file has its new name", strstr(os9_dir_output, "third") != NULL);
+	ASSERT("and not its old one", strstr(os9_dir_output, "FIRST") == NULL);
+	ASSERT("the directory has its new name", strstr(os9_dir_output, "NEWDIR") != NULL);
+	ASSERT("and not its old one", strstr(os9_dir_output, "SUBDIR") == NULL);
+	status = run_command_timed("../os9/os9 list " OS9_RENAME_IMAGE ",third " OS9_RENAME_IMAGE ",NEWDIR/INSIDE", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(0, strcmp("hello\nhello\n", os9_dir_output));
+
+	/* A path with no image renames a host file. */
+	remove("test_os9_rename_native.txt");
+	remove("test_os9_rename_moved.txt");
+	fp = fopen("test_os9_rename_native.txt", "wb");
+	ASSERT("create a host file", fp != NULL);
+	fclose(fp);
+	status = run_command_timed("../os9/os9 rename test_os9_rename_native.txt test_os9_rename_moved.txt", 10, os9_dir_output, sizeof(os9_dir_output));
+	ASSERT_EQUALS(0, status);
+	fp = fopen("test_os9_rename_moved.txt", "rb");
+	ASSERT("the host file has its new name", fp != NULL);
+	if (fp != NULL)
+	{
+		fclose(fp);
+	}
+	remove("test_os9_rename_moved.txt");
+	remove(OS9_RENAME_IMAGE);
+}
+
+#define OS9_DELDIR_IMAGE "test_os9_deldir.dsk"
+
+/* Run deldir with options, answering its question with answers, and set
+   kept to whether DOOMED is still on the image afterwards. */
+static void run_deldir(const char *answers, const char *options, int *status, int *kept)
+{
+	char command[512];
+	int written;
+	long got;
+
+	*status = -1;
+	*kept = -1;
+	remove(OS9_DELDIR_IMAGE);
+	ASSERT_EC(0, system("../os9/os9 format -q " OS9_DELDIR_IMAGE " > /dev/null 2>&1"));
+	ASSERT_EC(0, _os9_makdir(OS9_DELDIR_IMAGE ",DOOMED"));
+	os9_small_file(OS9_DELDIR_IMAGE ",DOOMED/CONTENTS");
+
+	written = snprintf(command, sizeof(command), "printf '%s' | ../os9/os9 deldir %s " OS9_DELDIR_IMAGE ",DOOMED", answers, options);
+	ASSERT("the command fits", written > 0 && (size_t) written < sizeof(command));
+	*status = run_command_timed(command, 10, os9_dir_output, sizeof(os9_dir_output));
+
+	ASSERT_EC(0, system("../os9/os9 dir " OS9_DELDIR_IMAGE " > test_os9_deldir.txt 2>&1"));
+	got = read_file("test_os9_deldir.txt", (u_char *) command, sizeof(command) - 1);
+	ASSERT("read the listing", got >= 0);
+	command[got < 0 ? 0 : got] = '\0';
+	remove("test_os9_deldir.txt");
+
+	*kept = strstr(command, "DOOMED") != NULL;
+}
+
+/* deldir asks before it deletes, and deletes only when told to. With no
+   answer left to read it quits: it used to delete the directory, or after a
+   listing ask again forever, and a long answer overflowed its buffer. */
+void test_os9_deldir_asks()
+{
+	int status, kept;
+	char long_answer[300];
+	char input[400];
+	int written;
+
+	run_deldir("", "", &status, &kept);
+	ASSERT("no answer keeps the directory", kept == 1 && status == 0);
+	run_deldir("q\\n", "", &status, &kept);
+	ASSERT("quit keeps the directory", kept == 1 && status == 0);
+	run_deldir("l\\n", "", &status, &kept);
+	ASSERT("list then no answer keeps the directory", kept == 1 && status == 0);
+	ASSERT("it was listed", strstr(os9_dir_output, "CONTENTS") != NULL);
+	run_deldir("x\\nq\\n", "", &status, &kept);
+	ASSERT("an unknown answer asks again", kept == 1 && status == 0);
+
+	memset(long_answer, 'x', sizeof(long_answer) - 1);
+	long_answer[sizeof(long_answer) - 1] = '\0';
+	written = snprintf(input, sizeof(input), "%s\\nq\\n", long_answer);
+	ASSERT("the input fits", written > 0 && (size_t) written < sizeof(input));
+	run_deldir(input, "", &status, &kept);
+	ASSERT("a long answer keeps the directory", kept == 1 && status == 0);
+
+	run_deldir("d\\n", "", &status, &kept);
+	ASSERT("delete deletes it", kept == 0 && status == 0);
+	run_deldir("", "-q", &status, &kept);
+	ASSERT("so does -q, without asking", kept == 0 && status == 0);
+
+	remove(OS9_DELDIR_IMAGE);
+}
+
+#define OS9_SDE_IMAGE "test_os9_sde.dsk"
+#define OS9_SDE_NATIVE "test_os9_sde.txt"
+
+/* Copy a host file onto a new image with the environment given, and get the
+   year its descriptor says it was last changed, since 1900. */
+static void copy_dated(const char *environment, int *year)
+{
+	char command[256];
+	int written;
+	os9_path_id path;
+	fd_stats stats;
+	FILE *fp;
+
+	*year = -1;
+	remove(OS9_SDE_IMAGE);
+	ASSERT_EC(0, system("../os9/os9 format -q " OS9_SDE_IMAGE " > /dev/null 2>&1"));
+	fp = fopen(OS9_SDE_NATIVE, "wb");
+	ASSERT("make the host file", fp != NULL);
+	fputs("dated\n", fp);
+	fclose(fp);
+	written = snprintf(command, sizeof(command), "env %s ../os9/os9 copy " OS9_SDE_NATIVE " " OS9_SDE_IMAGE ",DATED > /dev/null 2>&1", environment);
+	ASSERT("the command fits", written > 0 && (size_t) written < sizeof(command));
+	ASSERT_EC(0, system(command));
+	ASSERT_EC(0, _os9_open(&path, OS9_SDE_IMAGE ",DATED", FAM_READ));
+	ASSERT_EC(0, _os9_gs_fd(path, sizeof(stats), &stats));
+	_os9_close(path);
+	*year = stats.fd_dat[0];
+	remove(OS9_SDE_IMAGE);
+	remove(OS9_SDE_NATIVE);
+}
+
+/* SOURCE_DATE_EPOCH set to a time dates copies then. Set but empty, it is
+   ignored, as it is when unset; copies used to be dated 1 January 1970. */
+void test_os9_copy_source_date_epoch()
+{
+	int year;
+
+	copy_dated("SOURCE_DATE_EPOCH=1000000000", &year);
+	ASSERT_EQUALS(101, year);
+	copy_dated("SOURCE_DATE_EPOCH=", &year);
+	ASSERT("an empty value isn't 1970", year >= 100);
+	copy_dated("SOURCE_DATE_EPOCH=soon", &year);
+	ASSERT("nor is one that isn't a time", year >= 100);
+	copy_dated("-u SOURCE_DATE_EPOCH", &year);
+	ASSERT("unset, it is now", year >= 100);
+}
+
 int main()
 {
 	remove("test.dsk");
@@ -2429,5 +3828,34 @@ int main()
 	RUN(test_os9_dir_recurse_repeated_directories);
 	RUN(test_os9_dir_unended_name);
 	RUN(test_os9_dir_bad_pathnames);
+	RUN(test_os9_id_of_real_disk);
+	RUN(test_os9_id_formats);
+	RUN(test_os9_id_errors);
+	RUN(test_os9_modbust_6809);
+	RUN(test_os9_modbust_68k);
+	RUN(test_os9_modbust_errors);
+	RUN(test_os9_padrom_pads);
+	RUN(test_os9_padrom_in_image);
+	RUN(test_os9_padrom_errors);
+	RUN(test_os9_padrom_sizes);
+	RUN(test_os9_padrom_disk_full);
+	RUN(test_os9_padrom_library_negative_size);
+	RUN(test_os9_modbust_bad_modules);
+	RUN(test_os9_modbust_create_error);
+	RUN(test_os9_modbust_from_image);
+	RUN(test_os9_id_bad_images);
+	RUN(test_os9_id_full_name);
+	RUN(test_os9_ident_6809_modules);
+	RUN(test_os9_ident_68k_modules);
+	RUN(test_os9_ident_bad_modules);
+	RUN(test_os9_dcheck_shared_sectors);
+	RUN(test_os9_dcheck_unallocated_paths);
+	RUN(test_os9_dcheck_past_the_end);
+	RUN(test_os9_dcheck_short_image);
+	RUN(test_os9_dcheck_unended_names);
+	RUN(test_os9_dcheck_errors);
+	RUN(test_os9_rename_command);
+	RUN(test_os9_deldir_asks);
+	RUN(test_os9_copy_source_date_epoch);
 	return TEST_REPORT();
 }

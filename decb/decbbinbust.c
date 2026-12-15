@@ -75,7 +75,10 @@ int decbbinbust(int argc, char *argv[])
         ec = _coco_read(in, hdr, &size);
         if (ec != 0 || size != sizeof(hdr))
         {
+            /* A file without an end record is cut short, not complete. */
             fprintf(stderr, "Unexpected EOF\n");
+            if (ec == 0)
+                ec = EOS_EOF;
             break;
         }
 
@@ -106,6 +109,8 @@ int decbbinbust(int argc, char *argv[])
             if (ec != 0 || size != length)
             {
                 fprintf(stderr, "Unexpected EOF in data block\n");
+                if (ec == 0)
+                    ec = EOS_EOF;
                 free(buffer);
                 goto done;
             }
@@ -117,6 +122,8 @@ int decbbinbust(int argc, char *argv[])
             if (ec != 0 || size != length)
             {
                 fprintf(stderr, "Write error\n");
+                if (ec == 0)
+                    ec = EOS_WRITE;
                 goto done;
             }
 

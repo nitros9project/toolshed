@@ -953,6 +953,53 @@ static void test_dir_of_corrupt_chains(void)
 	clean_up();
 }
 
+#define SECOND_DISK "dgndoscmd_second.vdk"
+
+/* dir and free take several disks, in order, and stop at one they cannot
+   read, having shown the ones before it. */
+static void test_dir_and_free_of_several_disks(void)
+{
+	clean_up();
+	remove(SECOND_DISK);
+	write_native(NATIVE_FILE, 100);
+	ASSERT_RUN(0, DGNDOS "dskinit " TEST_IMAGE);
+	ASSERT_RUN(0, DGNDOS "dskinit -t80 " SECOND_DISK);
+	ASSERT_RUN(0, DGNDOS "copy " NATIVE_FILE " " TEST_IMAGE ",ONE.BIN");
+	ASSERT_RUN(0, DGNDOS "copy " NATIVE_FILE " " SECOND_DISK ",TWO.BIN");
+
+	ASSERT_RUN(0, DGNDOS "dir " TEST_IMAGE " " SECOND_DISK CAPTURE);
+	read_output();
+	ASSERT("the first disk is listed first",
+	       strstr(output, "Directory of: " TEST_IMAGE) != NULL &&
+	       strstr(output, "Directory of: " SECOND_DISK) > strstr(output, "Directory of: " TEST_IMAGE));
+	ASSERT("each disk lists its own file",
+	       strstr(output, "ONE") < strstr(output, "Directory of: " SECOND_DISK) &&
+	       strstr(output, "TWO") > strstr(output, "Directory of: " SECOND_DISK));
+	ASSERT("40 tracks", strstr(output, "1 file, 683 sectors free (174848 bytes)") != NULL);
+	ASSERT("80 tracks", strstr(output, "1 file, 1403 sectors free (359168 bytes)") != NULL);
+
+	ASSERT_RUN(0, DGNDOS "free " TEST_IMAGE " " SECOND_DISK CAPTURE);
+	read_output();
+	ASSERT_STRING_EQUALS("Free sectors: 683 (174848 bytes)\nFree sectors: 1403 (359168 bytes)\n", output);
+
+	ASSERT_RUN(EOS_PNNF, DGNDOS "dir " TEST_IMAGE " dgndoscmd_missing.vdk " SECOND_DISK CAPTURE);
+	read_output();
+	ASSERT("the disk before is listed", strstr(output, "Directory of: " TEST_IMAGE) != NULL);
+	ASSERT("the missing disk is named", strstr(output, "dgndoscmd_missing.vdk") != NULL);
+	ASSERT("the disk after is not", strstr(output, "Directory of: " SECOND_DISK) == NULL);
+
+	ASSERT_RUN(EOS_PNNF, DGNDOS "free dgndoscmd_missing.vdk " TEST_IMAGE CAPTURE);
+	read_output();
+	ASSERT("nothing after the missing disk", strstr(output, "Free sectors") == NULL);
+
+	ASSERT_RUN(0, DGNDOS "free" CAPTURE);
+	read_output();
+	ASSERT("no disk shows the syntax", strstr(output, "Syntax: free") != NULL);
+
+	remove(SECOND_DISK);
+	clean_up();
+}
+
 int main(void)
 {
 	RUN(test_reveal);
@@ -975,5 +1022,6 @@ int main(void)
 	RUN(test_copy_replaces_other_host_files);
 	RUN(test_dump_decodes_binaries);
 	RUN(test_dsave);
+	RUN(test_dir_and_free_of_several_disks);
 	return TEST_REPORT();
 }

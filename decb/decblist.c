@@ -118,6 +118,8 @@ int decblist(int argc, char *argv[])
 
 			if (ec != 0)
 			{
+				free(buffer);
+				_coco_close(path);
 				return ec;
 			}
 		}
@@ -126,6 +128,8 @@ int decblist(int argc, char *argv[])
 			ec = _decb_detoken(buffer, size, &program, &program_size);
 			if (ec != 0)
 			{
+				free(buffer);
+				_coco_close(path);
 				return ec;
 			}
 		}
@@ -154,6 +158,8 @@ int decblist(int argc, char *argv[])
 
 		if (ec != 0)
 		{
+			free(buffer);
+			_coco_close(path);
 			return ec;
 		}
 

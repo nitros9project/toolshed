@@ -18,21 +18,40 @@
 #include <cocotypes.h>
 
 
+/* Read SOURCE_DATE_EPOCH into when, if it is set to a time: digits only,
+   at least one of them. An empty or malformed value is ignored. */
+int SourceDateEpoch(time_t *when)
+{
+	char *sde_env = getenv("SOURCE_DATE_EPOCH");
+	char *endptr;
+	long long sde_val;
+
+	if (sde_env == NULL || *sde_env == '\0')
+	{
+		return 0;
+	}
+
+	sde_val = strtoll(sde_env, &endptr, 10);
+	if (endptr == sde_env || *endptr != '\0' || sde_val < 0)
+	{
+		return 0;
+	}
+
+	*when = (time_t) sde_val;
+	return 1;
+}
+
+
 /* Helper function to get the current timestamp, respecting SOURCE_DATE_EPOCH */
 time_t GetSafeTimestamp(void)
 {
-	char *sde_env = getenv("SOURCE_DATE_EPOCH");
-	if (sde_env != NULL)
+	time_t tp;
+
+	if (SourceDateEpoch(&tp))
 	{
-		char *endptr;
-		time_t sde_val = (time_t)strtoll(sde_env, &endptr, 10);
-		if (*endptr == '\0' && sde_val >= 0)
-		{
-			return sde_val;
-		}
+		return tp;
 	}
 
-	time_t tp;
 	time(&tp);
 	return tp;
 }
@@ -120,24 +139,11 @@ int UnixToCoCoPerms(int attrs)
 char *UnixToOS9Time(time_t currentTime, char *os9time)
 {
     struct tm *x;
-    char *sde_env = getenv("SOURCE_DATE_EPOCH");
 
-    if (sde_env != NULL)
+    if (SourceDateEpoch(&currentTime))
     {
-        char *endptr;
-        time_t sde_val = (time_t)strtoll(sde_env, &endptr, 10);
-        
-        /* Ensure valid non-negative integer and no leftover junk */
-        if (*endptr == '\0' && sde_val >= 0)
-        {
-            currentTime = sde_val;
-            /* Use gmtime for SOURCE_DATE_EPOCH per specification */
-            x = gmtime(&currentTime);
-        }
-        else
-        {
-            x = localtime(&currentTime);
-        }
+        /* Use gmtime for SOURCE_DATE_EPOCH per specification */
+        x = gmtime(&currentTime);
     }
     else
     {

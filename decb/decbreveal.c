@@ -30,6 +30,13 @@ static const char *container_field(diskimage_byte_kind kind)
 }
 
 
+/* "s" for a count that isn't one. */
+static const char *plural(long long count)
+{
+	return count == 1 ? "" : "s";
+}
+
+
 static void describe_container_byte(long long byteoff, const diskimage_byte_info *info)
 {
 	const diskimage_byte_region *r = &info->region;
@@ -41,15 +48,17 @@ static void describe_container_byte(long long byteoff, const diskimage_byte_info
 		if (info->has_previous)
 		{
 			const diskimage_byte_region *p = &info->previous;
-			printf(", %lld bytes after the last byte of sector %u's %s (cylinder %u, side %u)",
-				byteoff - (p->end - 1), p->sector.sector, container_field(p->kind),
+			printf(", %lld byte%s after the last byte of sector %u's %s (cylinder %u, side %u)",
+				byteoff - (p->end - 1), plural(byteoff - (p->end - 1)),
+				p->sector.sector, container_field(p->kind),
 				p->sector.cylinder, p->sector.side);
 		}
 		if (info->has_next)
 		{
 			const diskimage_byte_region *n = &info->next;
-			printf(", and %lld bytes before sector %u's %s (cylinder %u, side %u)",
-				n->start - byteoff, n->sector.sector, container_field(n->kind),
+			printf(", and %lld byte%s before sector %u's %s (cylinder %u, side %u)",
+				n->start - byteoff, plural(n->start - byteoff),
+				n->sector.sector, container_field(n->kind),
 				n->sector.cylinder, n->sector.side);
 		}
 		printf(".\n");
@@ -104,7 +113,8 @@ static void describe_sector(decb_path_id path, unsigned int lsn, unsigned int of
 				printf("This is the FAT entry for granule %u ($%02X): ", offset, value);
 				if (value == 0xFF) printf("UNALLOCATED (free space).\n");
 				else if (value >= 0xC0 && value <= 0xC9)
-					printf("last granule, with %u sectors used.\n", value - 0xC0);
+					printf("last granule, with %u sector%s used.\n", value - 0xC0,
+						plural(value - 0xC0));
 				else if (value < (unsigned int)path->granule_count)
 					printf("next granule is %u.\n", value);
 				else printf("invalid granule link.\n");
@@ -210,26 +220,49 @@ int decbreveal(int argc, char **argv)
 		}
 		else if (image == NULL) image = argv[i];
 		else if (target == NULL) target = argv[i];
-		else return EOS_IA;
+		else
+		{
+			fprintf(stderr, "%s: too many arguments ('%s')\n", argv[0], argv[i]);
+			return EOS_IA;
+		}
 	}
 	if (image == NULL || target == NULL) { show_help(helpMessage); return EOS_IA; }
 	errno = 0;
 	value = strtoll(target, &end, 0);
-	if (errno || end == target || value < 0) return EOS_IA;
+	if (errno || end == target || value < 0)
+	{
+		fprintf(stderr, "%s: '%s' is not %s\n", argv[0], target,
+			byte_mode ? "a byte offset" : "an LSN");
+		return EOS_IA;
+	}
 	if (!byte_mode)
 	{
-		if (value > INT_MAX / 18) return EOS_IA;
+		if (value > INT_MAX / 18)
+		{
+			fprintf(stderr, "%s: LSN %lld is too big\n", argv[0], value);
+			return EOS_IA;
+		}
 		lsn = (unsigned int)value;
 		if (*end == ':')
 		{
 			char *start = end + 1;
 			errno = 0;
 			value = strtoll(start, &end, 0);
-			if (errno || end == start || value < 0 || value > 255) return EOS_IA;
+			if (errno || end == start || value < 0 || value > 255)
+			{
+				fprintf(stderr, "%s: the byte in '%s' must be 0 to 255\n",
+					argv[0], target);
+				return EOS_IA;
+			}
 			offset = (unsigned int)value;
 		}
 	}
-	if (*end != '\0') return EOS_IA;
+	if (*end != '\0')
+	{
+		fprintf(stderr, "%s: '%s' is not %s\n", argv[0], target,
+			byte_mode ? "a byte offset" : "an LSN[:byte]");
+		return EOS_IA;
+	}
 	pathlist = malloc(strlen(image) + 2);
 	if (pathlist == NULL) return EOS_OM;
 	strcpy(pathlist, image);
@@ -239,7 +272,12 @@ int decbreveal(int argc, char **argv)
 	if (ec != 0) return ec;
 	_diskimage_query_geometry(path->disk, &geometry);
 	if (path->granule_count < 1 || path->granule_count > 156)
-	{ _decb_close(path); return EOS_IA; }
+	{
+		fprintf(stderr, "%s: '%s' has %d granules, not 1 to 156\n", argv[0],
+			path->imgfile, path->granule_count);
+		_decb_close(path);
+		return EOS_IA;
+	}
 	if (byte_mode)
 	{
 		ec = _diskimage_query_byte(path->disk, value, &info);

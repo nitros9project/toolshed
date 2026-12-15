@@ -863,6 +863,57 @@ void test_cecb_cas_last_byte()
 	remove("lastbyte.cas");
 }
 
+/* A file added to the end of a CAS image starts on a byte of its own,
+   so it is laid out byte for byte as it would be by itself: the image
+   is twice as long, and the second file's namefile block is whole bytes. */
+void test_cecb_cas_append_byte_aligned()
+{
+	/* As test_cecb_cas_last_byte: silence, leader, header block, gap,
+	   leader, data block, end block, silence. */
+	const long one = 10 + 130 + 21 + 11 + 130 + 7 + 6 + 11;
+	const unsigned char second[] = {0x55, 0x3c, 0x00, 0x0f, 'T', 'W', 'O', ' ', ' ', ' ', ' ', ' '};
+	unsigned char image[1024];
+	long sync;
+	cecb_path_id path;
+	error_code ec;
+	char buffer[8];
+	unsigned int size;
+	size_t count;
+	FILE *file;
+
+	remove("aligned.cas");
+	ec = _cecb_bulkerase("aligned.cas", 0, 0, 0);
+	ASSERT_EQUALS(0, ec);
+	cecb_start_sample = LONG_MAX;
+	append_cas_file("aligned.cas,ONE", "1", 1);
+	append_cas_file("aligned.cas,TWO", "2", 1);
+	cecb_start_sample = 0;
+	ASSERT_EQUALS(2 * one, file_size("aligned.cas"));
+
+	file = fopen("aligned.cas", "rb");
+	ASSERT("open image", file != NULL);
+	count = fread(image, 1, sizeof(image), file);
+	fclose(file);
+	ASSERT_EQUALS((size_t) (2 * one), count);
+	/* The last leader byte, then the sync byte, at the same place in
+	   the second file as in the first. */
+	for (sync = 1; sync < one && image[sync] != 0x3c; sync++)
+		;
+	ASSERT("the first file's sync byte", sync < one && image[sync - 1] == 0x55);
+	ASSERT_MEM_EQUALS(second, image + one + sync - 1, sizeof(second));
+
+	ec = _cecb_open(&path, "aligned.cas,TWO", FAM_READ);
+	ASSERT_EQUALS(0, ec);
+	size = sizeof(buffer);
+	ec = _cecb_read(path, buffer, &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(1, size);
+	ASSERT_EQUALS('2', buffer[0]);
+	ec = _cecb_close(path);
+	ASSERT_EQUALS(0, ec);
+	remove("aligned.cas");
+}
+
 /* Writing that starts part way through a byte of the image keeps the
    bits of that byte that come before it: appending to a tape that ends
    in a $55 trailer byte must not wipe that byte's low seven bits. */
@@ -1608,6 +1659,7 @@ int main()
 	RUN(test_cecb_ncpy_name);
 	RUN(test_cecb_cas_last_byte);
 	RUN(test_cecb_cas_append_keeps_bits);
+	RUN(test_cecb_cas_append_byte_aligned);
 	RUN(test_cecb_cas_start_bit);
 	RUN(test_cecb_wav_level_square);
 	RUN(test_cecb_wav_level_dc_offset);

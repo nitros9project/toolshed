@@ -1192,6 +1192,1016 @@ void test_decb_command_copy_preserves_error()
 	remove("bugcopy.bin");
 }
 
+static void write_native_raw(const char *pathname, const unsigned char *bytes, size_t size)
+{
+	FILE *fp = fopen(pathname, "wb");
+	size_t written;
+
+	ASSERT("the file can be made", fp != NULL);
+	written = fwrite(bytes, 1, size, fp);
+	fclose(fp);
+	ASSERT_EQUALS(size, written);
+}
+
+static size_t read_native_raw(const char *pathname, unsigned char *bytes, size_t capacity)
+{
+	FILE *fp = fopen(pathname, "rb");
+	size_t count;
+
+	if (fp == NULL)
+	{
+		return 0;
+	}
+	count = fread(bytes, 1, capacity, fp);
+	fclose(fp);
+
+	return count;
+}
+
+/* Put bytes in a file of the image as an M/L program, and fstat it. */
+static void fstat_loadm(const unsigned char *bytes, u_int size, int ascii, int *status)
+{
+	decb_path_id path;
+	u_int written = size;
+
+	remove(DECB_DIR_DMK);
+	ASSERT_EC(0, _decb_dskini_format(DECB_DIR_DMK, DISKIMAGE_DMK, 35, NULL, 1, 256, 0));
+	ASSERT_EC(0, _decb_create(&path, DECB_DIR_DMK ",PROG.BIN", FAM_WRITE, 2, ascii));
+	ASSERT_EC(0, _decb_write(path, (void *)bytes, &written));
+	ASSERT_EQUALS(size, written);
+	ASSERT_EC(0, _decb_close(path));
+	*status = run_command_timed("../decb/decb fstat " DECB_DIR_DMK ",PROG.BIN", 10, dir_output, sizeof(dir_output));
+	remove(DECB_DIR_DMK);
+}
+
+#define LOADM_BLOCKS \
+	0x00, 0x00, 0x07, 0x0E, 0x00, 0x86, 0x01, 0x97, 0x00, 0x7E, 0x0E, 0x00, \
+	0x00, 0x00, 0x02, 0x0F, 0x00, 0x12, 0x34, \
+	0xFF, 0x00, 0x00, 0x0E, 0x00
+#define LOADM_BLOCK_LINES \
+	"  LOADM blocks       :\n" \
+	"    Block 1          : start $0E00 (3584), length $0007 (7)\n" \
+	"    Block 2          : start $0F00 (3840), length $0002 (2)\n" \
+	"  Exec address       : $0E00 (3584)\n"
+/* The table EDTASM wrote, assembling a program with /WS in MAME. */
+#define SQUARES_SYMBOLS \
+	0x01, 0x00, 0x8F, 0x00, 0x00, 0x96, 0x48, 0x45, 0x58, 0x54, 0x41, 0x42, \
+	0x31, 0x00, 0x96, 0x4E, 0x49, 0x42, 0x42, 0x4C, 0x45, 0x30, 0x67, 0x96, \
+	0x50, 0x53, 0x44, 0x4F, 0x4E, 0x45, 0x30, 0x56, 0x85, 0x43, 0x4C, 0x53, \
+	0x4C, 0x50, 0x30, 0x3F, 0x84, 0x57, 0x41, 0x49, 0x54, 0x30, 0x33, 0x96, \
+	0x44, 0x4F, 0x4E, 0x4D, 0x53, 0x47, 0x32, 0x14, 0x96, 0x50, 0x52, 0x54, \
+	0x57, 0x52, 0x44, 0x30, 0x57, 0x96, 0x50, 0x52, 0x54, 0x48, 0x45, 0x58, \
+	0x30, 0x5D, 0x84, 0x4C, 0x4F, 0x4F, 0x50, 0x30, 0x0A, 0x95, 0x43, 0x4F, \
+	0x55, 0x4E, 0x54, 0x32, 0x20, 0x96, 0x50, 0x52, 0x54, 0x53, 0x54, 0x52, \
+	0x30, 0x4C, 0x95, 0x54, 0x49, 0x54, 0x4C, 0x45, 0x32, 0x00, 0x93, 0x43, \
+	0x4C, 0x53, 0x30, 0x3A, 0x85, 0x53, 0x54, 0x41, 0x52, 0x54, 0x30, 0x00, \
+	0x86, 0x43, 0x55, 0x52, 0x50, 0x4F, 0x53, 0x00, 0x88, 0x86, 0x43, 0x48, \
+	0x52, 0x4F, 0x55, 0x54, 0xA0, 0x02, 0x86, 0x50, 0x4F, 0x4C, 0x43, 0x41, \
+	0x54, 0xA0, 0x00, 0x00 \
+
+/* EDTASM's table for a program with two macros, each called with its
+   arguments, and COUNT, which SET left undefined. */
+#define MACTEST_SYMBOLS \
+	0x01, 0x00, 0x66, 0x00, 0x00, 0x94, 0x46, 0x4C, 0x41, 0x47, 0x30, 0x39, \
+	0x95, 0x44, 0x30, 0x30, 0x30, 0x31, 0x30, 0x1A, 0x85, 0x4C, 0x30, 0x30, \
+	0x30, 0x31, 0x30, 0x10, 0x94, 0x4D, 0x53, 0x47, 0x32, 0x30, 0x2C, 0x95, \
+	0x44, 0x30, 0x30, 0x30, 0x30, 0x30, 0x0D, 0x85, 0x4C, 0x30, 0x30, 0x30, \
+	0x30, 0x30, 0x03, 0x94, 0x4D, 0x53, 0x47, 0x31, 0x30, 0x20, 0xA4, 0x4E, \
+	0x41, 0x52, 0x47, 0x00, 0x02, 0x85, 0x53, 0x54, 0x41, 0x52, 0x54, 0x30, \
+	0x00, 0x15, 0x43, 0x4F, 0x55, 0x4E, 0x54, 0x00, 0x00, 0x8D, 0x53, 0x54, \
+	0x4F, 0x52, 0x45, 0x4B, 0x4B, 0x8D, 0x50, 0x52, 0x49, 0x4E, 0x54, 0x4A, \
+	0xD7, 0x86, 0x43, 0x48, 0x52, 0x4F, 0x55, 0x54, 0xA0, 0x02, 0x00 \
+
+/* EDTASM's table for a program that uses GONE but never defines it, and
+   defines TWO as 1 and then 2. */
+#define ERRTEST_SYMBOLS \
+	0x01, 0x00, 0x16, 0x00, 0x00, 0xC3, 0x54, 0x57, 0x4F, 0x00, 0x01, 0x14, \
+	0x47, 0x4F, 0x4E, 0x45, 0x00, 0x00, 0x85, 0x53, 0x54, 0x41, 0x52, 0x54, \
+	0x31, 0x00, 0x00 \
+
+/* EDTASM's /WS symbol table: DONE = 4, used before it is defined, START =
+   $0E00, and the zero that ends it. */
+#define EDTASM_SYMBOLS \
+	0x01, 0x00, 0x10, 0x00, 0x00, \
+	0x94, 'D', 'O', 'N', 'E', 0x00, 0x04, \
+	0x85, 'S', 'T', 'A', 'R', 'T', 0x0E, 0x00, \
+	0x00
+
+/* fstat lists a LOADM file's blocks, exec address and EDTASM symbols. */
+void test_decb_command_fstat_loadm()
+{
+	static const unsigned char plain[] = { LOADM_BLOCKS };
+	static const unsigned char symbols[] = { LOADM_BLOCKS, EDTASM_SYMBOLS };
+	static const unsigned char symbols_extra[] = { LOADM_BLOCKS, EDTASM_SYMBOLS, 0x1A, 0x1A, 0x1A };
+	static const unsigned char unprintable[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 0x01, 'N', 'E', 0x00, 0x04, 0x00 };
+	static const unsigned char unended[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04 };
+	static const unsigned char mactest[] = { LOADM_BLOCKS, MACTEST_SYMBOLS };
+	static const unsigned char errtest[] = { LOADM_BLOCKS, ERRTEST_SYMBOLS };
+	static const unsigned char no_length[] = { LOADM_BLOCKS, 0x01, 0x00, 0x02, 0x00, 0x00, 0x80, 0x00 };
+	static const unsigned char wrong_length[] = { LOADM_BLOCKS, 0x01, 0x00, 0x09, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04, 0x00 };
+	static const unsigned char squares[] = { LOADM_BLOCKS, SQUARES_SYMBOLS };
+	static const unsigned char other_header[] = { LOADM_BLOCKS, 0x02, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04, 0x00 };
+	static const unsigned char truncated[] = { 0x00, 0x00, 0x10, 0x0E, 0x00, 0x86, 0x01 };
+	static const unsigned char unknown[] = { 0x00, 0x00, 0x01, 0x0E, 0x00, 0x39, 0x55, 0x00, 0x00, 0x00, 0x00 };
+	static const unsigned char not_loadm[] = { 'T', 'E', 'X', 'T' };
+	int status = -1;
+
+	fstat_loadm(plain, sizeof(plain), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("the blocks and exec address are listed", strstr(dir_output, LOADM_BLOCK_LINES) != NULL);
+	ASSERT("nothing follows the postamble", strstr(dir_output, "Extra bytes") == NULL && strstr(dir_output, "Symbol table") == NULL);
+
+	fstat_loadm(symbols, sizeof(symbols), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("the symbols are listed", strstr(dir_output, LOADM_BLOCK_LINES
+		"  Symbol table       : 2 symbols\n"
+		"    DONE   $0004 (4)\n"
+		"    START  $0E00 (3584)\n") != NULL);
+	ASSERT("the table has no extra bytes", strstr(dir_output, "Extra bytes") == NULL);
+
+	fstat_loadm(symbols_extra, sizeof(symbols_extra), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("bytes after the table are counted", strstr(dir_output, "    START  $0E00 (3584)\n  Extra bytes        : 3\n") != NULL);
+
+	fstat_loadm(unprintable, sizeof(unprintable), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an unprintable label is only counted", strstr(dir_output, LOADM_BLOCK_LINES "  Extra bytes        : 13\n") != NULL);
+	ASSERT("and no symbol is listed", strstr(dir_output, "Symbol table") == NULL);
+
+	fstat_loadm(unended, sizeof(unended), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an unended table is only counted", strstr(dir_output, "  Extra bytes        : 12\n") != NULL);
+	fstat_loadm(mactest, sizeof(mactest), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("macros, NARG and an undefined symbol are noted", strstr(dir_output, "  Symbol table       : 13 symbols\n"
+		"    FLAG   $3039 (12345)\n"
+		"    D0001  $301A (12314)\n"
+		"    L0001  $3010 (12304)\n"
+		"    MSG2   $302C (12332)\n"
+		"    D0000  $300D (12301)\n"
+		"    L0000  $3003 (12291)\n"
+		"    MSG1   $3020 (12320)\n"
+		"    NARG   $0002 (2) redefinable\n"
+		"    START  $3000 (12288)\n"
+		"    COUNT  $0000 (0) undefined\n"
+		"    STORE  $4B4B (19275) macro\n"
+		"    PRINT  $4AD7 (19159) macro\n"
+		"    CHROUT $A002 (40962)\n") != NULL);
+	fstat_loadm(errtest, sizeof(errtest), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("a symbol defined twice is noted", strstr(dir_output, "  Symbol table       : 3 symbols\n"
+		"    TWO    $0001 (1) multiply defined\n"
+		"    GONE   $0000 (0) undefined\n"
+		"    START  $3100 (12544)\n") != NULL);
+	fstat_loadm(no_length, sizeof(no_length), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an entry with no name is only counted", strstr(dir_output, "  Extra bytes        : 7\n") != NULL);
+	fstat_loadm(wrong_length, sizeof(wrong_length), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("a table its header's length disagrees with is only counted", strstr(dir_output, "  Extra bytes        : 13\n") != NULL);
+	fstat_loadm(squares, sizeof(squares), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("EDTASM's own table is listed", strstr(dir_output, "  Symbol table       : 17 symbols\n"
+		"    HEXTAB $3100 (12544)\n") != NULL);
+	ASSERT("a symbol past the strings", strstr(dir_output, "    DONMSG $3214 (12820)\n") != NULL);
+	ASSERT("its last symbol too", strstr(dir_output, "    POLCAT $A000 (40960)\n") != NULL);
+	ASSERT("and nothing is left over", strstr(dir_output, "Extra bytes") == NULL);
+	fstat_loadm(other_header, sizeof(other_header), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("another header is only counted", strstr(dir_output, "  Extra bytes        : 13\n") != NULL);
+
+	fstat_loadm(truncated, sizeof(truncated), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("a short block is reported", strstr(dir_output,
+		"    Block 1          : start $0E00 (3584), length $0010 (16)\n"
+		"  Truncated at       : $0000 (0)\n") != NULL);
+	fstat_loadm(unknown, sizeof(unknown), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an unknown block type is reported", strstr(dir_output, "  Unknown block type : $55 at $0006 (6)\n") != NULL);
+	ASSERT("and no exec address", strstr(dir_output, "Exec address") == NULL);
+
+	fstat_loadm(not_loadm, sizeof(not_loadm), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("another M/L file has no blocks", strstr(dir_output, "  LOADM blocks       : None\n") != NULL);
+	fstat_loadm(plain, sizeof(plain), 255, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an ASCII file is not read as LOADM", strstr(dir_output, "LOADM") == NULL);
+}
+
+#define BINBUST_IN		"test_binbust_in.bin"
+#define BINBUST_OUT		"test_binbust_out.bin"
+#define BINBUST_COMMAND		"../decb/decb binbust " BINBUST_IN " " BINBUST_OUT
+
+/* Run binbust on bytes, leaving its output file in result. */
+static int binbust_bytes(const unsigned char *bytes, size_t size, unsigned char *result, size_t capacity, size_t *count)
+{
+	int status;
+
+	remove(BINBUST_OUT);
+	write_native_raw(BINBUST_IN, bytes, size);
+	status = run_command_timed(BINBUST_COMMAND, 10, dir_output, sizeof(dir_output));
+	*count = read_native_raw(BINBUST_OUT, result, capacity);
+	remove(BINBUST_IN);
+	remove(BINBUST_OUT);
+
+	return status;
+}
+
+/* binbust keeps the data of each block and drops the ambles around it,
+   empty blocks included. */
+void test_decb_command_binbust()
+{
+	const unsigned char program[] = {
+		0x00, 0x00, 0x03, 0x40, 0x00, 'A', 'B', 'C',
+		0x00, 0x00, 0x00, 0x50, 0x00,
+		0x00, 0x00, 0x02, 0x60, 0x00, 'D', 'E',
+		0xff, 0x00, 0x00, 0x40, 0x00
+	};
+	unsigned char result[64];
+	size_t count;
+	int status;
+
+	status = binbust_bytes(program, sizeof(program), result, sizeof(result), &count);
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(5, count);
+	ASSERT_MEM_EQUALS("ABCDE", result, 5);
+	ASSERT_STRING_EQUALS("", dir_output);
+
+	/* It also writes into a disk image. */
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, _decb_dskini(DECB_DIR_IMAGE, 35, NULL, 1, 256, 0));
+	write_native_raw(BINBUST_IN, program, sizeof(program));
+	status = run_command_timed("../decb/decb binbust " BINBUST_IN " " DECB_DIR_IMAGE ",BUST.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../decb/decb copy " DECB_DIR_IMAGE ",BUST.BIN " BINBUST_OUT, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	count = read_native_raw(BINBUST_OUT, result, sizeof(result));
+	ASSERT_EQUALS(5, count);
+	ASSERT_MEM_EQUALS("ABCDE", result, 5);
+	remove(BINBUST_IN);
+	remove(BINBUST_OUT);
+	remove(DECB_DIR_IMAGE);
+}
+
+/* binbust warns about an end record with a length, and fails on an unknown
+   block type or a file cut short, keeping the data it got before. */
+void test_decb_command_binbust_errors()
+{
+	const unsigned char long_end[] = {
+		0x00, 0x00, 0x01, 0x40, 0x00, 'Z',
+		0xff, 0x00, 0x05, 0x40, 0x00
+	};
+	const unsigned char unknown_type[] = {
+		0x00, 0x00, 0x01, 0x40, 0x00, 'Z',
+		0x55, 0x00, 0x00, 0x00, 0x00
+	};
+	const unsigned char no_end[] = {
+		0x00, 0x00, 0x01, 0x40, 0x00, 'Z'
+	};
+	const unsigned char short_header[] = {
+		0x00, 0x00, 0x01, 0x40, 0x00, 'Z',
+		0xff, 0x00
+	};
+	const unsigned char short_block[] = {
+		0x00, 0x00, 0x01, 0x40, 0x00, 'Z',
+		0x00, 0x00, 0x04, 0x40, 0x01, 'Y'
+	};
+	unsigned char result[64];
+	size_t count;
+	int status;
+
+	status = binbust_bytes(long_end, sizeof(long_end), result, sizeof(result), &count);
+	ASSERT_EQUALS(0, status);
+	ASSERT("it warns about the end record", strstr(dir_output, "Malformed end record") != NULL);
+	ASSERT_EQUALS(1, count);
+	ASSERT_EQUALS('Z', result[0]);
+
+	status = binbust_bytes(unknown_type, sizeof(unknown_type), result, sizeof(result), &count);
+	ASSERT_EQUALS(EOS_IC, status);
+	ASSERT("it names the block type", strstr(dir_output, "Unknown block type $55") != NULL);
+	ASSERT_EQUALS(1, count);
+
+	status = binbust_bytes(no_end, sizeof(no_end), result, sizeof(result), &count);
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("it reports the missing end", strstr(dir_output, "Unexpected EOF") != NULL);
+	ASSERT_EQUALS(1, count);
+
+	status = binbust_bytes(short_header, sizeof(short_header), result, sizeof(result), &count);
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("it reports the cut header", strstr(dir_output, "Unexpected EOF") != NULL);
+	ASSERT_EQUALS(1, count);
+
+	status = binbust_bytes(short_block, sizeof(short_block), result, sizeof(result), &count);
+	ASSERT_EQUALS(EOS_EOF, status);
+	ASSERT("it reports the cut block", strstr(dir_output, "Unexpected EOF in data block") != NULL);
+	ASSERT_EQUALS(1, count);
+}
+
+/* binbust refuses options it doesn't know, a missing input, and shows its
+   help for the wrong number of names. */
+void test_decb_command_binbust_arguments()
+{
+	int status;
+
+	remove(BINBUST_IN);
+	remove(BINBUST_OUT);
+	status = run_command_timed("../decb/decb binbust -x " BINBUST_IN " " BINBUST_OUT, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	status = run_command_timed("../decb/decb binbust " BINBUST_IN, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("it shows its help", strstr(dir_output, "Syntax: binbust") != NULL);
+	status = run_command_timed(BINBUST_COMMAND, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT("it names the missing input", strstr(dir_output, "opening '" BINBUST_IN "'") != NULL);
+	ASSERT("no output is made", read_native_raw(BINBUST_OUT, (unsigned char *) dir_output, 1) == 0);
+}
+
+/* list -s writes a binary's blocks as S1 records of at most 32 bytes, then
+   its exec address as an S9 record. */
+void test_decb_command_list_srec()
+{
+	unsigned char program[5 + 33 + 5];
+	int i;
+	int status;
+
+	program[0] = 0x00;
+	program[1] = 0x00;
+	program[2] = 33;
+	program[3] = 0x40;
+	program[4] = 0x00;
+	for (i = 0; i < 33; i++)
+	{
+		program[5 + i] = i;
+	}
+	program[38] = 0xff;
+	program[39] = 0x00;
+	program[40] = 0x00;
+	program[41] = 0x40;
+	program[42] = 0x05;
+
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, _decb_dskini(DECB_DIR_IMAGE, 35, NULL, 1, 256, 0));
+	write_native_raw(DECB_DIR_NATIVE, program, sizeof(program));
+	ASSERT_EC(0, system("../decb/decb copy -2b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",PROG.BIN > /dev/null 2>&1"));
+	status = run_command_timed("../decb/decb list -s " DECB_DIR_IMAGE ",PROG.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS("S1234000000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1FAC\n"
+			  "S1044020207B\n"
+			  "S9034005B7\n", dir_output);
+	remove(DECB_DIR_IMAGE);
+	remove(DECB_DIR_NATIVE);
+}
+
+/* list -t shows a tokenized program as text, and fails on one whose length
+   is longer than the file. */
+void test_decb_command_list_tokens()
+{
+	const char program[] = "10 PRINT \"TEST\"\n20 GOTO 10\n";
+	const unsigned char too_long[] = {0xff, 0x10, 0x00, 0x00, 0x00};
+	int status;
+
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, _decb_dskini(DECB_DIR_IMAGE, 35, NULL, 1, 256, 0));
+	write_native_raw(DECB_DIR_NATIVE, (const unsigned char *) program, sizeof(program) - 1);
+	ASSERT_EC(0, system("../decb/decb copy -t " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",PROG.BAS > /dev/null 2>&1"));
+
+	/* Without -t the tokens come out as they are. */
+	status = run_command_timed("../decb/decb list " DECB_DIR_IMAGE ",PROG.BAS", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the tokens are not text", strstr(dir_output, "PRINT") == NULL);
+
+	status = run_command_timed("../decb/decb list -t " DECB_DIR_IMAGE ",PROG.BAS", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS(program, dir_output);
+
+	write_native_raw(DECB_DIR_NATIVE, too_long, sizeof(too_long));
+	ASSERT_EC(0, system("../decb/decb copy -0b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",BAD.BAS > /dev/null 2>&1"));
+	status = run_command_timed("../decb/decb list -t " DECB_DIR_IMAGE ",BAD.BAS", 10, dir_output, sizeof(dir_output));
+	/* EOS_SN is 257, and an exit status keeps only its low byte. */
+	ASSERT_EQUALS(EOS_SN & 0xff, status);
+
+	status = run_command_timed("../decb/decb list -z " DECB_DIR_IMAGE ",PROG.BAS", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	remove(DECB_DIR_IMAGE);
+	remove(DECB_DIR_NATIVE);
+}
+
+/* attr sets the file and data types it is given, keeps the others, and
+   shows what the entry holds afterwards. */
+void test_decb_command_attr_sets()
+{
+	struct
+	{
+		const char *options;
+		int file_type;
+		int data_type;
+		const char *shown;
+	} cases[] = {
+		{"-0", 0, 0, "File type:  BASIC program (0)\nData type:  Binary (0)\n\n"},
+		{"-1a", 1, 255, "File type:  BASIC data file (1)\nData type:  ASCII (255)\n\n"},
+		{"-2 -b", 2, 0, "File type:  Machine-language program (2)\nData type:  Binary (0)\n\n"},
+		{"-3", 3, 0, "File type:  Text editor file (3)\nData type:  Binary (0)\n\n"},
+		{"-a", 3, 255, "File type:  Text editor file (3)\nData type:  ASCII (255)\n\n"},
+		{"-b2", 2, 0, "File type:  Machine-language program (2)\nData type:  Binary (0)\n\n"},
+	};
+	decb_path_id path;
+	decb_file_stat statbuf;
+	char command[256];
+	size_t i;
+	int status;
+	int length;
+
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, _decb_dskini(DECB_DIR_IMAGE, 35, NULL, 1, 256, 0));
+	ASSERT_EC(0, _decb_create(&path, DECB_DIR_IMAGE ",KEEP.BIN", FAM_WRITE, 2, 0));
+	ASSERT_EC(0, _decb_close(path));
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+	{
+		length = snprintf(command, sizeof(command), "../decb/decb attr %s " DECB_DIR_IMAGE ",KEEP.BIN", cases[i].options);
+		ASSERT("the command fits", length > 0 && length < (int) sizeof(command));
+		status = run_command_timed(command, 10, dir_output, sizeof(dir_output));
+		ASSERT_EQUALS(0, status);
+		ASSERT_STRING_EQUALS(cases[i].shown, dir_output);
+		ASSERT_EC(0, _decb_gs_fd_pathlist(DECB_DIR_IMAGE ",KEEP.BIN", &statbuf));
+		ASSERT_EQUALS(cases[i].file_type, statbuf.file_type);
+		ASSERT_EQUALS(cases[i].data_type, statbuf.data_type);
+	}
+
+	/* Without options it only shows them. */
+	status = run_command_timed("../decb/decb attr " DECB_DIR_IMAGE ",KEEP.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS(cases[5].shown, dir_output);
+
+	/* Types Disk BASIC doesn't define are shown as unknown. */
+	ASSERT_EC(0, _decb_open(&path, DECB_DIR_IMAGE ",KEEP.BIN", FAM_WRITE));
+	ASSERT_EC(0, _decb_gs_fd(path, &statbuf));
+	statbuf.file_type = 7;
+	statbuf.data_type = 1;
+	ASSERT_EC(0, _decb_ss_fd(path, &statbuf));
+	ASSERT_EC(0, _decb_close(path));
+	status = run_command_timed("../decb/decb attr " DECB_DIR_IMAGE ",KEEP.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS("File type:  ??? (7)\nData type:  ??? (1)\n\n", dir_output);
+	remove(DECB_DIR_IMAGE);
+}
+
+/* attr given only options shows its help instead of doing nothing, and
+   refuses an option it doesn't know. */
+void test_decb_command_attr_options_only()
+{
+	int status;
+
+	status = run_command_timed("../decb/decb attr -a", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("it shows its help", strstr(dir_output, "Syntax: attr") != NULL);
+	status = run_command_timed("../decb/decb attr -z " DECB_DIR_IMAGE ",KEEP.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+}
+
+/* Read a whole file, native or in an image; -1 if it can't be opened. */
+static long read_coco_file(char *pathlist, unsigned char *bytes, u_int capacity)
+{
+	coco_path_id path;
+	u_int size = capacity;
+	error_code ec;
+
+	if (_coco_open(&path, pathlist, FAM_READ) != 0)
+	{
+		return -1;
+	}
+	ec = _coco_read(path, bytes, &size);
+	_coco_close(path);
+	if (ec != 0 && ec != EOS_EOF)
+	{
+		return -1;
+	}
+
+	return size;
+}
+
+#define COPY_IMAGE	"test_copy_many.dsk"
+#define COPY_HDB	"test_copy_many_hdb.dsk"
+
+/* Several sources go into an image, an HDB-DOS drive or a host folder. */
+void test_decb_command_copy_many()
+{
+	unsigned char bytes[64];
+	int status;
+
+	remove(COPY_IMAGE);
+	remove(COPY_HDB);
+	ASSERT_EC(0, _decb_dskini(COPY_IMAGE, 35, NULL, 1, 256, 0));
+	write_native_raw("tca.txt", (const unsigned char *)"one", 3);
+	write_native_raw("tcb.txt", (const unsigned char *)"two!", 4);
+
+	/* Into an image. */
+	status = run_command_timed("../decb/decb copy tca.txt tcb.txt " COPY_IMAGE ",", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(3, read_coco_file(COPY_IMAGE ",TCA.TXT", bytes, sizeof(bytes)));
+	ASSERT_MEM_EQUALS("one", bytes, 3);
+	ASSERT_EQUALS(4, read_coco_file(COPY_IMAGE ",TCB.TXT", bytes, sizeof(bytes)));
+	ASSERT_MEM_EQUALS("two!", bytes, 4);
+
+	/* Into the second drive of an HDB-DOS image, and only there. */
+	status = run_command_timed("../decb/decb dskini -h2 " COPY_HDB, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../decb/decb copy tca.txt tcb.txt " COPY_HDB ",:1", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(3, read_coco_file(COPY_HDB ",TCA.TXT:1", bytes, sizeof(bytes)));
+	ASSERT_EQUALS(4, read_coco_file(COPY_HDB ",TCB.TXT:1", bytes, sizeof(bytes)));
+	ASSERT_EQUALS(-1, read_coco_file(COPY_HDB ",TCA.TXT:0", bytes, sizeof(bytes)));
+
+	/* Out of an image into a host folder. */
+	status = system("rm -rf test_copy_dir && mkdir test_copy_dir");
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../decb/decb copy " COPY_IMAGE ",TCA.TXT " COPY_IMAGE ",TCB.TXT test_copy_dir", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(3, read_coco_file("test_copy_dir/TCA.TXT", bytes, sizeof(bytes)));
+	ASSERT_EQUALS(4, read_coco_file("test_copy_dir/TCB.TXT", bytes, sizeof(bytes)));
+
+	/* Two sources and a target that isn't a folder is an error. */
+	status = run_command_timed("../decb/decb copy tca.txt tcb.txt " COPY_IMAGE ",ONE.TXT", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("it says why", strstr(dir_output, "two or more sources requires target to be a directory") != NULL);
+	ASSERT_EQUALS(-1, read_coco_file(COPY_IMAGE ",ONE.TXT", bytes, sizeof(bytes)));
+
+	status = system("rm -rf test_copy_dir");
+	ASSERT_EQUALS(0, status);
+	remove("tca.txt");
+	remove("tcb.txt");
+	remove(COPY_HDB);
+	remove(COPY_IMAGE);
+}
+
+/* A target name too long for the copy's buffer is refused, not overrun. */
+void test_decb_command_copy_long_target()
+{
+	char name[241];
+	char command[600];
+	int length, status;
+
+	remove(COPY_IMAGE);
+	ASSERT_EC(0, _decb_dskini(COPY_IMAGE, 35, NULL, 1, 256, 0));
+	/* The name is checked before the file is opened, so it needn't exist,
+	   which Windows wouldn't allow with a name this long. */
+	memset(name, 'n', sizeof(name) - 1);
+	name[sizeof(name) - 1] = '\0';
+	write_native_raw("tca.txt", (const unsigned char *)"one", 3);
+
+	/* Into an image, and into an HDB-DOS drive of one. */
+	length = snprintf(command, sizeof(command), "../decb/decb copy tca.txt %s " COPY_IMAGE ",", name);
+	ASSERT("the command fits", length > 0 && (size_t)length < sizeof(command));
+	status = run_command_timed(command, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+	ASSERT("it says which", strstr(dir_output, "is too long") != NULL);
+	length = snprintf(command, sizeof(command), "../decb/decb copy tca.txt %s " COPY_IMAGE ",:0", name);
+	ASSERT("the command fits", length > 0 && (size_t)length < sizeof(command));
+	status = run_command_timed(command, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_BPNAM, status);
+
+	remove("tca.txt");
+	remove(COPY_IMAGE);
+}
+
+/* -l turns a CoCo file's carriage returns into the host's line ends. */
+void test_decb_command_copy_eol_to_native()
+{
+	unsigned char bytes[64];
+	int status;
+
+	remove(COPY_IMAGE);
+	remove("test_copy_eol_out.txt");
+	ASSERT_EC(0, _decb_dskini(COPY_IMAGE, 35, NULL, 1, 256, 0));
+	write_native_raw("tca.txt", (const unsigned char *)"ONE\nTWO\n", 8);
+	status = run_command_timed("../decb/decb copy -l tca.txt " COPY_IMAGE ",LINES.TXT", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(8, read_coco_file(COPY_IMAGE ",LINES.TXT", bytes, sizeof(bytes)));
+	ASSERT_MEM_EQUALS("ONE\rTWO\r", bytes, 8);
+	status = run_command_timed("../decb/decb copy -l " COPY_IMAGE ",LINES.TXT test_copy_eol_out.txt", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+#ifdef _WIN32
+	ASSERT_EQUALS(10, read_coco_file("test_copy_eol_out.txt", bytes, sizeof(bytes)));
+	ASSERT_MEM_EQUALS("ONE\r\nTWO\r\n", bytes, 10);
+#else
+	ASSERT_EQUALS(8, read_coco_file("test_copy_eol_out.txt", bytes, sizeof(bytes)));
+	ASSERT_MEM_EQUALS("ONE\nTWO\n", bytes, 8);
+#endif
+
+	remove("test_copy_eol_out.txt");
+	remove("tca.txt");
+	remove(COPY_IMAGE);
+}
+
+/* -c joins a program's blocks; what isn't a program is refused, and
+   leaves nothing behind. */
+void test_decb_command_copy_concat()
+{
+	const unsigned char program[] = {
+		0x00, 0x00, 0x02, 0x30, 0x00, 0x11, 0x22,
+		0x00, 0x00, 0x01, 0x30, 0x02, 0x33,
+		0xff, 0x00, 0x00, 0x30, 0x00
+	};
+	const unsigned char joined[] = {
+		0x00, 0x00, 0x03, 0x30, 0x00, 0x11, 0x22, 0x33,
+		0xff, 0x00, 0x00, 0x30, 0x00
+	};
+	const unsigned char *bad[] = {
+		(const unsigned char *)"\x00\x00\x09\x30\x00\x11\xff\x00\x00\x30\x00",	/* block longer than the file */
+		(const unsigned char *)"\x00\x00\x01\x30\x00\x11",			/* no postamble */
+		(const unsigned char *)"\x00\x00\x01\x30\x00\x11\xff\x00",		/* short postamble */
+		(const unsigned char *)"Hello"						/* not a program */
+	};
+	const size_t bad_size[] = { 11, 6, 8, 5 };
+	unsigned char bytes[64];
+	size_t i;
+	int status;
+
+	remove(COPY_IMAGE);
+	ASSERT_EC(0, _decb_dskini(COPY_IMAGE, 35, NULL, 1, 256, 0));
+	write_native_raw("test_copy_prog.bin", program, sizeof(program));
+	status = run_command_timed("../decb/decb copy -2b -c test_copy_prog.bin " COPY_IMAGE ",PROG.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(sizeof(joined), read_coco_file(COPY_IMAGE ",PROG.BIN", bytes, sizeof(bytes)));
+	ASSERT_MEM_EQUALS(joined, bytes, sizeof(joined));
+
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+	{
+		write_native_raw("test_copy_prog.bin", bad[i], bad_size[i]);
+		status = run_command_timed("../decb/decb copy -2b -c test_copy_prog.bin " COPY_IMAGE ",BAD.BIN", 10, dir_output, sizeof(dir_output));
+		ASSERT_EQUALS(EOS_IA, status);
+		ASSERT_EQUALS(-1, read_coco_file(COPY_IMAGE ",BAD.BIN", bytes, sizeof(bytes)));
+	}
+
+	remove("test_copy_prog.bin");
+	remove(COPY_IMAGE);
+}
+
+/* A BASIC program that won't tokenize is an error, and leaves no file. */
+void test_decb_command_copy_token_error()
+{
+	unsigned char bytes[64];
+	int status;
+
+	remove(COPY_IMAGE);
+	ASSERT_EC(0, _decb_dskini(COPY_IMAGE, 35, NULL, 1, 256, 0));
+	write_native_raw("tca.txt", (const unsigned char *)"64000 PRINT 1\n", 14);
+	status = run_command_timed("../decb/decb copy -t tca.txt " COPY_IMAGE ",BAD.BAS", 10, dir_output, sizeof(dir_output));
+	/* EOS_SN is 257, past what an exit status holds. */
+	ASSERT_EQUALS(1, status);
+	ASSERT("it gives the error", strstr(dir_output, "Error: 257") != NULL);
+	ASSERT_EQUALS(-1, read_coco_file(COPY_IMAGE ",BAD.BAS", bytes, sizeof(bytes)));
+
+	remove("tca.txt");
+	remove(COPY_IMAGE);
+}
+
+/* A file too big for the disk is an error, and its granules are given back. */
+void test_decb_command_copy_disk_full()
+{
+	unsigned char bytes[64];
+	int status;
+	char *free_before;
+
+	remove(COPY_IMAGE);
+	ASSERT_EC(0, _decb_dskini(COPY_IMAGE, 35, NULL, 1, 256, 0));
+	status = run_command_timed("../decb/decb free " COPY_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	free_before = strdup(dir_output);
+	write_native_bytes("test_copy_big.bin", 200000);
+	status = run_command_timed("../decb/decb copy test_copy_big.bin " COPY_IMAGE ",BIG.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_DF, status);
+	ASSERT_EQUALS(-1, read_coco_file(COPY_IMAGE ",BIG.BIN", bytes, sizeof(bytes)));
+	status = run_command_timed("../decb/decb free " COPY_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS(free_before, dir_output);
+	free(free_before);
+
+	remove("test_copy_big.bin");
+	remove(COPY_IMAGE);
+}
+
+#define REVEAL_DMK	"test_reveal_bytes.dmk"
+#define REVEAL_SDF	"test_reveal_bytes.sdf"
+#define REVEAL_DSK	"test_reveal_fs.dsk"
+#define REVEAL_FAT	(307 * 256L)
+
+/* Run reveal, and check its status and that it says something. */
+static void reveal_says(const char *arguments, int expected, const char *text)
+{
+	char command[512];
+	static char output[4096];
+	int length, status;
+
+	length = snprintf(command, sizeof(command), "../decb/decb reveal %s", arguments);
+	ASSERT("the command fits", length > 0 && (size_t)length < sizeof(command));
+	status = run_command_timed(command, 10, output, sizeof(output));
+	test_text_output(output);
+	if (status != expected || strstr(output, text) == NULL)
+	{
+		fprintf(stderr, "reveal %s said:\n%s", arguments, output);
+	}
+	ASSERT_EQUALS(expected, status);
+	ASSERT(text, strstr(output, text) != NULL);
+}
+
+/* Every kind of byte in a DMK or SDF image is named. */
+void test_decb_reveal_container_bytes()
+{
+	remove(REVEAL_DMK);
+	remove(REVEAL_SDF);
+	ASSERT_EC(0, _decb_dskini_format(REVEAL_DMK, DISKIMAGE_DMK, 35, NULL, 1, 256, 0));
+	ASSERT_EC(0, _decb_dskini_format(REVEAL_SDF, DISKIMAGE_SDF, 35, NULL, 1, 256, 0));
+
+	/* A DMK track: header, gap, ID field, gap, data mark, data, CRC. */
+	reveal_says("-b " REVEAL_DMK " 0", 0, "Byte 0 is in the image header (byte 0 of 16).");
+	reveal_says("-b " REVEAL_DMK " 100", 0, "Byte 100 is in the track header / sector pointer table for cylinder 0, side 0 (byte 84 of 128).");
+	reveal_says("-b " REVEAL_DMK " 150", 0, "Byte 150 is in inter-sector data, and 37 bytes before sector 1's ID field (cylinder 0, side 0).");
+	reveal_says("-b " REVEAL_DMK " 186", 0, "and 1 byte before sector 1's ID field");
+	reveal_says("-b " REVEAL_DMK " 190", 0, "Byte 190 is byte 3 of sector 1's ID field (cylinder 0, side 0).");
+	reveal_says("-b " REVEAL_DMK " 194", 0, "Byte 194 is in inter-sector data, 1 byte after the last byte of sector 1's ID field (cylinder 0, side 0), and 37 bytes before sector 1's data address mark (cylinder 0, side 0).");
+	reveal_says("-b " REVEAL_DMK " 231", 0, "Byte 231 is byte 0 of sector 1's data address mark (cylinder 0, side 0).");
+	reveal_says("-b " REVEAL_DMK " 232", 0, "Byte 232 is byte 0 of sector 1's data field (cylinder 0, side 0).\nExamining LSN 0, byte 0 (track 0, sector 1)");
+	reveal_says("-b " REVEAL_DMK " 489", 0, "Byte 489 is byte 1 of sector 1's data CRC (cylinder 0, side 0).");
+	reveal_says("-b " REVEAL_DMK " 490", 0, "1 byte after the last byte of sector 1's data CRC (cylinder 0, side 0), and 35 bytes before sector 12's ID field");
+
+	/* A sector whose ID is damaged isn't one the filesystem reads. */
+	poke_bytes(REVEAL_DMK, 190, 0x0C, 1);
+	reveal_says("-b " REVEAL_DMK " 300", 0, "This sector is not a logical sector used by filesystem reads.");
+
+	/* SDF has a bigger header and track table. */
+	reveal_says("-b " REVEAL_SDF " 300", 0, "Byte 300 is in the image header (byte 300 of 512).");
+	reveal_says("-b " REVEAL_SDF " 600", 0, "Byte 600 is in the track header / sector pointer table for cylinder 0, side 0 (byte 88 of 256).");
+	reveal_says("-b " REVEAL_SDF " 1000", 0, "Examining LSN 0, byte 144 (track 0, sector 1)");
+
+	remove(REVEAL_DMK);
+	remove(REVEAL_SDF);
+}
+
+/* FAT entries, directory fields and file granules are explained. */
+void test_decb_reveal_filesystem()
+{
+	decb_path_id path;
+	unsigned char data[3000];
+	u_int size = sizeof(data);
+	unsigned int first, second;
+	char arguments[128], expected[256];
+	int length;
+
+	remove(REVEAL_DSK);
+	ASSERT_EC(0, _decb_dskini(REVEAL_DSK, 35, NULL, 1, 256, 0));
+	memset(data, 'x', sizeof(data));
+	ASSERT_EC(0, _decb_create(&path, REVEAL_DSK ",SMALL.TXT", FAM_WRITE, 3, 0xff));
+	size = 5;
+	ASSERT_EC(0, _decb_write(path, data, &size));
+	ASSERT_EC(0, _decb_close(path));
+	ASSERT_EC(0, _decb_create(&path, REVEAL_DSK ",BIG.BIN", FAM_WRITE, 2, 0));
+	size = sizeof(data);
+	ASSERT_EC(0, _decb_write(path, data, &size));
+	first = path->dir_entry.first_granule;
+	second = path->FAT[first];
+	ASSERT_EC(0, _decb_close(path));
+	ASSERT_EC(0, _decb_create(&path, REVEAL_DSK ",GONE.TXT", FAM_WRITE, 3, 0xff));
+	ASSERT_EC(0, _decb_close(path));
+	ASSERT_EC(0, _decb_kill(REVEAL_DSK ",GONE.TXT"));
+
+	/* The FAT. */
+	reveal_says(REVEAL_DSK " 307:34", 0, "This is the FAT entry for granule 34 ($C1): last granule, with 1 sector used.");
+	length = snprintf(arguments, sizeof(arguments), REVEAL_DSK " 307:%u", first);
+	ASSERT("the arguments fit", length > 0 && (size_t)length < sizeof(arguments));
+	length = snprintf(expected, sizeof(expected), "next granule is %u.", second);
+	ASSERT("the text fits", length > 0 && (size_t)length < sizeof(expected));
+	reveal_says(arguments, 0, expected);
+	reveal_says(REVEAL_DSK " 307:0", 0, "This is the FAT entry for granule 0 ($FF): UNALLOCATED (free space).");
+	poke_bytes(REVEAL_DSK, REVEAL_FAT + 1, 0xD0, 1);
+	reveal_says(REVEAL_DSK " 307:1", 0, "($D0): invalid granule link.");
+	poke_bytes(REVEAL_DSK, REVEAL_FAT + 1, 0xFF, 1);
+	reveal_says(REVEAL_DSK " 307:68", 0, "This is reserved space after the FAT.");
+
+	/* The directory. */
+	reveal_says(REVEAL_DSK " 308:0", 0, "This is byte 0 of directory entry 1 (SMALL.TXT): filename.");
+	reveal_says(REVEAL_DSK " 308:9", 0, "(SMALL.TXT): extension.");
+	reveal_says(REVEAL_DSK " 308:11", 0, "(SMALL.TXT): file type.");
+	reveal_says(REVEAL_DSK " 308:12", 0, "(SMALL.TXT): ASCII/binary flag.");
+	reveal_says(REVEAL_DSK " 308:15", 0, "(SMALL.TXT): last sector byte count.");
+	reveal_says(REVEAL_DSK " 308:16", 0, "(SMALL.TXT): Color TDECB file status.");
+	reveal_says(REVEAL_DSK " 308:18", 0, "(SMALL.TXT): logical record size.");
+	reveal_says(REVEAL_DSK " 308:19", 0, "(SMALL.TXT): record terminator.");
+	reveal_says(REVEAL_DSK " 308:31", 0, "(SMALL.TXT): reserved space.");
+	reveal_says(REVEAL_DSK " 308:32", 0, "This is byte 0 of directory entry 2 (BIG.BIN): filename.");
+	reveal_says(REVEAL_DSK " 308:64", 0, "This is byte 0 of directory entry 3 (deleted/free): filename.");
+	reveal_says(REVEAL_DSK " 308:96", 0, "This is byte 0 of directory entry 4 (unused): filename.");
+	reveal_says(REVEAL_DSK " 316:255", 0, "This is byte 31 of directory entry 72 (unused): reserved space.");
+	reveal_says(REVEAL_DSK " 306:0", 0, "This is reserved space on the directory track.");
+	reveal_says(REVEAL_DSK " 317:0", 0, "This is reserved space on the directory track.");
+
+	/* A file's second granule, and what's past its end. */
+	length = snprintf(arguments, sizeof(arguments), REVEAL_DSK " %u:10",
+			  second * 9 + (second > 33 ? 18 : 0));
+	ASSERT("the arguments fit", length > 0 && (size_t)length < sizeof(arguments));
+	length = snprintf(expected, sizeof(expected),
+			  "This is byte 10 of granule %u, owned by file \"BIG.BIN\" (file byte 2314).", second);
+	ASSERT("the text fits", length > 0 && (size_t)length < sizeof(expected));
+	reveal_says(arguments, 0, expected);
+	length = snprintf(arguments, sizeof(arguments), REVEAL_DSK " %u:200",
+			  second * 9 + (second > 33 ? 18 : 0) + 2);
+	ASSERT("the arguments fit", length > 0 && (size_t)length < sizeof(arguments));
+	reveal_says(arguments, 0, "This is unused allocation space past the end of the file.");
+
+	/* A chain that runs into a free granule is called corrupt. */
+	poke_bytes(REVEAL_DSK, REVEAL_FAT + second, 0xFF, 1);
+	length = snprintf(arguments, sizeof(arguments), REVEAL_DSK " %u:0",
+			  second * 9 + (second > 33 ? 18 : 0));
+	ASSERT("the arguments fit", length > 0 && (size_t)length < sizeof(arguments));
+	reveal_says(arguments, 0, "The file's granule chain is corrupt.");
+
+	remove(REVEAL_DSK);
+}
+
+/* Bytes and sectors reveal can't explain, and arguments it can't use. */
+void test_decb_reveal_errors()
+{
+	int status;
+
+	remove(REVEAL_DSK);
+
+	/* Past the 68 granules of a 40 track disk. */
+	ASSERT_EC(0, _decb_dskini(REVEAL_DSK, 40, NULL, 1, 256, 0));
+	reveal_says(REVEAL_DSK " 650:0", 0, "This is outside the configured 68-granule filesystem.");
+	reveal_says(REVEAL_DSK " 720:0", 0, "This sector is missing, unreadable, or past the physical end (error 241).");
+	remove(REVEAL_DSK);
+
+	/* A second HDB-DOS drive: a byte of the first isn't in it. */
+	ASSERT_EC(0, _decb_dskini(REVEAL_DSK, 35, NULL, 2, 256, 0));
+	reveal_says("-b " REVEAL_DSK ",:1 100", 0, "This sector data is outside the selected Disk BASIC geometry.");
+	reveal_says("-b " REVEAL_DSK ",:1 161290", 0, "Examining LSN 0, byte 10 (track 0, sector 1)");
+	remove(REVEAL_DSK);
+
+	/* An image cut short before its FAT. */
+	ASSERT_EC(0, _decb_dskini(REVEAL_DSK, 35, NULL, 1, 256, 0));
+	status = truncate(REVEAL_DSK, REVEAL_FAT);
+	ASSERT_EQUALS(0, status);
+	reveal_says(REVEAL_DSK " 0:0", 0, "Granule 0 cannot be classified: the FAT is unreadable (error 241).");
+	reveal_says(REVEAL_DSK " 308:0", 0, "This sector is missing, unreadable, or past the physical end (error 241).");
+
+	/* Arguments. */
+	reveal_says(REVEAL_DSK " 0 1", EOS_IA, "too many arguments ('1')");
+	reveal_says(REVEAL_DSK " x", EOS_IA, "'x' is not an LSN");
+	reveal_says(REVEAL_DSK " 0:256", EOS_IA, "the byte in '0:256' must be 0 to 255");
+	reveal_says(REVEAL_DSK " 1:2x", EOS_IA, "'1:2x' is not an LSN[:byte]");
+	reveal_says(REVEAL_DSK " 99999999999", EOS_IA, "LSN 99999999999 is too big");
+	reveal_says("-b " REVEAL_DSK " 1:2", EOS_IA, "'1:2' is not a byte offset");
+	reveal_says("-z " REVEAL_DSK " 0", EOS_IA, "unknown option '-z'");
+	reveal_says(REVEAL_DSK, EOS_IA, "Syntax: reveal");
+	reveal_says("-h", 0, "Syntax: reveal");
+
+	remove(REVEAL_DSK);
+}
+
+#define DSAVE_SRC	"test_ds_src"
+#define DSAVE_IMAGE	"test_ds.dsk"
+
+/* dsave passes -l, -t and -r on to copy, and with -e they take effect. */
+void test_decb_command_dsave_options()
+{
+	unsigned char bytes[64];
+	long size;
+	int status;
+
+	status = system("rm -rf " DSAVE_SRC " && mkdir " DSAVE_SRC);
+	ASSERT_EQUALS(0, status);
+	write_native_raw(DSAVE_SRC "/one.txt", (const unsigned char *)"A\nB\n", 4);
+	remove(DSAVE_IMAGE);
+	ASSERT_EC(0, _decb_dskini(DSAVE_IMAGE, 35, NULL, 1, 256, 0));
+
+	/* Shown only, with the options after each copy. */
+	status = run_command_timed("../decb/decb dsave -l -t -r " DSAVE_SRC " " DSAVE_IMAGE ",", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS("decb copy '" DSAVE_SRC "/one.txt' '" DSAVE_IMAGE ",one.txt' -r -l -t\n", dir_output);
+	ASSERT_EQUALS(-1, read_coco_file(DSAVE_IMAGE ",ONE.TXT", bytes, sizeof(bytes)));
+
+	/* The buffer size is taken, in any form, and makes no difference. */
+	status = run_command_timed("../decb/decb dsave -b=16K -b8 -bk " DSAVE_SRC " " DSAVE_IMAGE ",", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS("decb copy '" DSAVE_SRC "/one.txt' '" DSAVE_IMAGE ",one.txt'\n", dir_output);
+
+	/* With one argument, the source is the current folder. */
+	status = run_command_timed("sh -c 'cd " DSAVE_SRC " && ../../decb/decb dsave ../" DSAVE_IMAGE ",'", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_STRING_EQUALS("decb copy './one.txt' '../" DSAVE_IMAGE ",one.txt'\n", dir_output);
+
+	/* -l turns the line ends into Disk BASIC's. */
+	status = run_command_timed("../decb/decb dsave -e -l -x=../decb/decb " DSAVE_SRC " " DSAVE_IMAGE ",", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	size = read_coco_file(DSAVE_IMAGE ",ONE.TXT", bytes, sizeof(bytes));
+	ASSERT_EQUALS(4, size);
+	ASSERT_MEM_EQUALS("A\rB\r", bytes, 4);
+
+	/* -r is needed to copy over it; -t tokenizes. */
+	write_native_raw(DSAVE_SRC "/one.txt", (const unsigned char *)"10 END\n", 7);
+	status = run_command_timed("../decb/decb dsave -e -t -x=../decb/decb " DSAVE_SRC " " DSAVE_IMAGE ",", 10, dir_output, sizeof(dir_output));
+	ASSERT_NEQUALS(0, status);
+	status = run_command_timed("../decb/decb dsave -e -t -r -x=../decb/decb " DSAVE_SRC " " DSAVE_IMAGE ",", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	size = read_coco_file(DSAVE_IMAGE ",ONE.TXT", bytes, sizeof(bytes));
+	ASSERT("it is a tokenized program", size > 3 && bytes[0] == 0xff);
+
+	status = system("rm -rf " DSAVE_SRC);
+	ASSERT_EQUALS(0, status);
+	remove(DSAVE_IMAGE);
+}
+
+/* dsave's mistakes are errors, and say what is wrong. */
+void test_decb_command_dsave_errors()
+{
+	int status;
+
+	status = system("rm -rf " DSAVE_SRC " && mkdir " DSAVE_SRC);
+	ASSERT_EQUALS(0, status);
+	write_native_raw(DSAVE_SRC "/one.txt", (const unsigned char *)"A\n", 2);
+	remove(DSAVE_IMAGE);
+	ASSERT_EC(0, _decb_dskini(DSAVE_IMAGE, 35, NULL, 1, 256, 0));
+
+	status = run_command_timed("../decb/decb dsave", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("it shows its help", strstr(dir_output, "Syntax: dsave") != NULL);
+	status = run_command_timed("../decb/decb dsave a b c", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	status = run_command_timed("../decb/decb dsave -q " DSAVE_SRC " " DSAVE_IMAGE ",", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("it names the option", strstr(dir_output, "unknown option 'q'") != NULL);
+	status = run_command_timed("../decb/decb dsave -x " DSAVE_SRC " " DSAVE_IMAGE ",", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	status = run_command_timed("../decb/decb dsave -h", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("it shows its help", strstr(dir_output, "Syntax: dsave") != NULL);
+
+	/* A disk image without its comma isn't taken for a folder. */
+	status = run_command_timed("../decb/decb dsave -e -x=../decb/decb " DSAVE_SRC " " DSAVE_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	ASSERT("it says what to give", strstr(dir_output, "for a disk image, give '" DSAVE_IMAGE ",'") != NULL);
+	ASSERT("it copies nothing", strstr(dir_output, "decb copy") == NULL);
+
+	/* A source that isn't there. */
+	status = run_command_timed("../decb/decb dsave test_ds_nosuch " DSAVE_IMAGE ",", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+
+	status = system("rm -rf " DSAVE_SRC);
+	ASSERT_EQUALS(0, status);
+	remove(DSAVE_IMAGE);
+}
+
+/* kill finds names in any case, deletes each file it is given and frees its
+   granules, and stops at the first file it cannot delete. */
+void test_decb_command_kill_files()
+{
+	int status;
+
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, system("../decb/decb dskini " DECB_DIR_IMAGE " > /dev/null 2>&1"));
+	write_native_bytes(DECB_DIR_NATIVE, 5000);
+	ASSERT_EC(0, system("../decb/decb copy -2b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",ONE.BIN > /dev/null 2>&1"));
+	ASSERT_EC(0, system("../decb/decb copy -2b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",TWO.BIN > /dev/null 2>&1"));
+	ASSERT_EC(0, system("../decb/decb copy -2b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",THREE.BIN > /dev/null 2>&1"));
+
+	status = run_command_timed("../decb/decb free " DECB_DIR_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("three files use nine granules", strstr(dir_output, "Free granules: 59 ") != NULL);
+
+	status = run_command_timed("../decb/decb kill " DECB_DIR_IMAGE ",one.bin", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../decb/decb kill " DECB_DIR_IMAGE ",TWO.BIN " DECB_DIR_IMAGE ",MISSING.BIN " DECB_DIR_IMAGE ",THREE.BIN",
+				   10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	ASSERT("the missing file is named", strstr(dir_output, "MISSING.BIN") != NULL);
+
+	status = run_command_timed("../decb/decb dir " DECB_DIR_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("ONE is gone", strstr(dir_output, "ONE") == NULL);
+	ASSERT("TWO, before the missing file, is gone", strstr(dir_output, "TWO") == NULL);
+	ASSERT("THREE, after it, is kept", strstr(dir_output, "THREE    BIN  2  B  3\n") != NULL);
+	status = run_command_timed("../decb/decb free " DECB_DIR_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("their granules are free", strstr(dir_output, "Free granules: 65 ") != NULL);
+
+	status = run_command_timed("../decb/decb kill " DECB_DIR_IMAGE ",ONE.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_PNNF, status);
+	status = run_command_timed("../decb/decb kill -x " DECB_DIR_IMAGE ",THREE.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(EOS_IA, status);
+	status = run_command_timed("../decb/decb kill", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("no file shows the syntax", strstr(dir_output, "Syntax: kill") != NULL);
+
+	status = run_command_timed("../decb/decb kill " DECB_DIR_IMAGE ",THREE.BIN", 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	status = run_command_timed("../decb/decb free " DECB_DIR_IMAGE, 10, dir_output, sizeof(dir_output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the disk is empty again", strstr(dir_output, "Free granules: 68 ") != NULL);
+
+	remove(DECB_DIR_IMAGE);
+	remove(DECB_DIR_NATIVE);
+}
+
 int main()
 {
 	remove("test.dsk");
@@ -1222,6 +2232,26 @@ int main()
 	RUN(test_decb_command_attr_raw_path);
 	RUN(test_decb_command_attr_write_protected);
 	RUN(test_decb_command_fstat_errors);
+	RUN(test_decb_command_fstat_loadm);
 	RUN(test_decb_command_copy_preserves_error);
+	RUN(test_decb_command_binbust);
+	RUN(test_decb_command_binbust_errors);
+	RUN(test_decb_command_binbust_arguments);
+	RUN(test_decb_command_list_srec);
+	RUN(test_decb_command_list_tokens);
+	RUN(test_decb_command_attr_sets);
+	RUN(test_decb_command_attr_options_only);
+	RUN(test_decb_command_copy_many);
+	RUN(test_decb_command_copy_long_target);
+	RUN(test_decb_command_copy_eol_to_native);
+	RUN(test_decb_command_copy_concat);
+	RUN(test_decb_command_copy_token_error);
+	RUN(test_decb_command_copy_disk_full);
+	RUN(test_decb_reveal_container_bytes);
+	RUN(test_decb_reveal_filesystem);
+	RUN(test_decb_reveal_errors);
+	RUN(test_decb_command_dsave_options);
+	RUN(test_decb_command_dsave_errors);
+	RUN(test_decb_command_kill_files);
 	return TEST_REPORT();
 }

@@ -181,9 +181,9 @@ int decbcopy(int argc, char *argv[])
 
 	if (targetDirectory == NO && count > 2)
 	{
-		printf("Error: two or more sources requires target to be a directory.\n\n");
-		show_help(helpMessage);
-		return (0);
+		fprintf(stderr, "%s: two or more sources requires target to be a directory\n",
+			argv[0]);
+		return (EOS_IA);
 	}
 
 	/* Now look for the source files  */
@@ -195,46 +195,46 @@ int decbcopy(int argc, char *argv[])
 		if (argv[j] == NULL)
 			continue;
 
-		memset(df, 0, 256);
-
-
-		if (targetDirectory == YES)
 		{
-			/* OK, we need to add the filename to the end of the directory path */
+			int length;
 
-			if ((p = strchr(desttarget, ',')) != NULL)
+			if (targetDirectory == YES)
 			{
-				if (*(p + 1) == ':')
+				/* Add the filename to the end of the directory path */
+
+				if ((p = strchr(desttarget, ',')) != NULL)
 				{
-					strncpy(df, desttarget,
-						p - desttarget + 1);
-
-					strcat(df, GetFilename(argv[j]));
-
-					strcat(df, p + 1);
+					if (*(p + 1) == ':')
+					{
+						/* An HDB-DOS drive: image,NAME:drive */
+						length = snprintf(df, sizeof(df), "%.*s%s%s",
+								  (int) (p - desttarget + 1), desttarget,
+								  GetFilename(argv[j]), p + 1);
+					}
+					else
+					{
+						length = snprintf(df, sizeof(df), "%s%s",
+								  desttarget, GetFilename(argv[j]));
+					}
 				}
 				else
 				{
-					strcpy(df, desttarget);
-					strcat(df, GetFilename(argv[j]));
+					length = snprintf(df, sizeof(df), "%s%s%s", desttarget,
+							  desttarget[strlen(desttarget) - 1] == '/' ? "" : "/",
+							  GetFilename(argv[j]));
 				}
 			}
 			else
 			{
-				int length;
-
-				length = snprintf(df, sizeof(df), "%s%s%s", desttarget,
-						  desttarget[strlen(desttarget) - 1] == '/' ? "" : "/",
-						  GetFilename(argv[j]));
-				if (length < 0 || (size_t) length >= sizeof(df))
-				{
-					return EOS_BPNAM;
-				}
+				length = snprintf(df, sizeof(df), "%s", desttarget);
 			}
-		}
-		else
-		{
-			strcpy(df, desttarget);
+
+			if (length < 0 || (size_t) length >= sizeof(df))
+			{
+				fprintf(stderr, "%s: the target for '%s' is too long\n",
+					argv[0], argv[j]);
+				return EOS_BPNAM;
+			}
 		}
 
 
@@ -249,7 +249,8 @@ int decbcopy(int argc, char *argv[])
 
 		if (ec != 0)
 		{
-			fprintf(stderr, "%s: error %d\n", argv[0], ec);
+			fprintf(stderr, "%s: error %d copying '%s' to '%s'\n",
+				argv[0], ec, argv[j], df);
 			if (first_error == 0)
 			{
 				first_error = ec;
@@ -295,6 +296,60 @@ static char *GetFilename(char *path)
 
 
 
+/* Read the whole of an open file. */
+static error_code read_whole_file(coco_path_id path, unsigned char **buffer, u_int *size)
+{
+	const u_int CHUNK = 65536;
+	u_int capacity = CHUNK, total = 0, chunk_read;
+	error_code ec;
+
+	*buffer = malloc(capacity);
+	if (*buffer == NULL)
+	{
+		return EOS_MF;
+	}
+
+	while (1)
+	{
+		chunk_read = capacity - total;
+		ec = _coco_read(path, *buffer + total, &chunk_read);
+		total += chunk_read;
+
+		if (ec != 0)	/* EOS_EOF or real error */
+			break;
+
+		/* Grow buffer if we filled it and haven't hit EOF yet */
+		if (total == capacity)
+		{
+			unsigned char *tmp = realloc(*buffer, capacity * 2);
+
+			if (tmp == NULL)
+			{
+				free(*buffer);
+				*buffer = NULL;
+				return EOS_MF;
+			}
+			*buffer = tmp;
+			capacity *= 2;
+		}
+	}
+
+	if (ec != EOS_EOF)
+	{
+		free(*buffer);
+		*buffer = NULL;
+		return ec;
+	}
+
+	*size = total;
+
+	return 0;
+}
+
+
+/* Copy srcfile to dstfile.  Everything the copy does to the data is done
+   before dstfile is made, so a file that can't be converted leaves nothing
+   behind, and one that can't be written whole is deleted. */
 static error_code CopyDECBFile(char *srcfile, char *dstfile, int eolTranslate,
 			       int tokTranslate, int binary_concat,
 			       int rewrite, int file_type, int data_type)
@@ -304,11 +359,9 @@ static error_code CopyDECBFile(char *srcfile, char *dstfile, int eolTranslate,
 	coco_path_id destpath;
 	int mode = FAM_NOCREATE | FAM_WRITE;
 	unsigned char *buffer = NULL;
-	char *translation_buffer;
-	u_int buffer_capacity;
-	u_int bytes_read_total;
-	u_int new_translation_size;
-	u_int buffer_size;
+	u_int buffer_size = 0;
+	u_int written;
+	_path_type src_type, dst_type;
 	coco_file_stat fstat;
 
 
@@ -320,7 +373,7 @@ static error_code CopyDECBFile(char *srcfile, char *dstfile, int eolTranslate,
 	}
 
 
-	/* 2. Open a path to the srcfile. */
+	/* 2. Read the srcfile, and see what the dstfile will be. */
 
 	ec = _coco_open(&path, srcfile, FAM_READ);
 
@@ -329,203 +382,163 @@ static error_code CopyDECBFile(char *srcfile, char *dstfile, int eolTranslate,
 		return ec;
 	}
 
-	/* 3. Attempt to create the destfile. */
+	src_type = path->type;
+
+	ec = read_whole_file(path, &buffer, &buffer_size);
+	if (ec == 0)
+	{
+		ec = _coco_identify_image(dstfile, &dst_type);
+	}
+	if (ec != 0)
+	{
+		free(buffer);
+		_coco_close(path);
+		return ec;
+	}
+
+
+	/* 3. Convert the data. */
+
+	if (buffer_size > 0 && binary_concat == 1)
+	{
+		u_char *binconcat_buffer;
+		u_int binconcat_size;
+
+		ec = _decb_binconcat(buffer, buffer_size, &binconcat_buffer,
+				     &binconcat_size);
+		if (ec == 0)
+		{
+			free(buffer);
+			buffer = binconcat_buffer;
+			buffer_size = binconcat_size;
+		}
+	}
+
+	if (ec == 0 && buffer_size > 0 && tokTranslate == 1)
+	{
+		if (buffer[0] == 0xff)
+		{
+			u_char *detokenize_buffer = NULL;
+			u_int detokenize_size;
+
+			/* File is already a tokenized BASIC file, de-tokenize it */
+			ec = _decb_detoken(buffer, buffer_size,
+					   (char **) &detokenize_buffer,
+					   &detokenize_size);
+
+			if (ec == 0)
+			{
+				free(buffer);
+				buffer = detokenize_buffer;
+				buffer_size = detokenize_size;
+
+				file_type = 0;
+				data_type = 0xff;
+			}
+			else
+			{
+				free(detokenize_buffer);
+			}
+		}
+		else
+		{
+			unsigned char *entokenize_buffer = NULL;
+			u_int entokenize_size;
+
+			ec = _decb_entoken(buffer, buffer_size,
+					   &entokenize_buffer, &entokenize_size,
+					   dst_type == DECB);
+
+			if (ec == 0)
+			{
+				free(buffer);
+				buffer = entokenize_buffer;
+				buffer_size = entokenize_size;
+
+				file_type = 0;
+				data_type = 0;
+
+				eolTranslate = 0;
+			}
+			else
+			{
+				free(entokenize_buffer);
+			}
+		}
+	}
+
+	/* Translate only when crossing between native and CoCo formats. */
+	if (ec == 0 && buffer_size > 0 && eolTranslate == 1
+	    && ((src_type == NATIVE) != (dst_type == NATIVE)))
+	{
+		char *translation_buffer;
+		u_int new_translation_size;
+
+		if (src_type == NATIVE)
+		{
+			NativeToDECB((char *) buffer, buffer_size,
+				     &translation_buffer, &new_translation_size);
+		}
+		else
+		{
+			DECBToNative((char *) buffer, buffer_size,
+				     &translation_buffer, &new_translation_size);
+		}
+
+		free(buffer);
+		buffer = (unsigned char *) translation_buffer;
+		buffer_size = new_translation_size;
+	}
+
+	if (ec != 0)
+	{
+		free(buffer);
+		_coco_close(path);
+		return ec;
+	}
+
+
+	/* 4. Attempt to create the destfile, and write it. */
 
 	fstat.perms = FAP_READ | FAP_WRITE | FAP_PREAD;
 	ec = _coco_create(&destpath, dstfile, mode, &fstat);
 
 	if (ec != 0)
 	{
+		free(buffer);
 		_coco_close(path);
 
 		return ec;
 	}
-
-	const u_int CHUNK = 65536;
-	u_int chunk_read;
-
-	buffer_capacity = CHUNK;
-	buffer = malloc(buffer_capacity);
-
-	if (buffer == NULL)
-	{
-		_coco_close(path);
-		_coco_close(destpath);
-		return EOS_MF;
-	}
-
-	bytes_read_total = 0;
-
-	while (1)
-	{
-		chunk_read = buffer_capacity - bytes_read_total;
-		ec = _coco_read(path, buffer + bytes_read_total, &chunk_read);
-		bytes_read_total += chunk_read;
-
-		if (ec != 0)   /* EOS_EOF or real error */
-			break;
-
-		/* Grow buffer if we filled it and haven't hit EOF yet */
-		if (bytes_read_total == buffer_capacity)
-		{
-			buffer_capacity *= 2;
-			unsigned char *tmp = realloc(buffer, buffer_capacity);
-			if (tmp == NULL)
-			{
-				free(buffer);
-				_coco_close(path);
-				_coco_close(destpath);
-				return EOS_MF;
-			}
-			buffer = tmp;
-		}
-	}
-
-	if (ec != EOS_EOF)
-		return ec;
-
-	ec = 0;
-	buffer_size = bytes_read_total;
 
 	if (buffer_size > 0)
 	{
-		if (binary_concat == 1)
+		written = buffer_size;
+		ec = _coco_write(destpath, buffer, &written);
+		if (ec == 0 && written != buffer_size)
 		{
-			u_char *binconcat_buffer;
-			u_int binconcat_size;
+			ec = EOS_WRITE;
+		}
+	}
 
-			ec = _decb_binconcat(buffer, buffer_size,
-						 &binconcat_buffer,
-						 &binconcat_size);
+	free(buffer);
 
-			if (ec == 0)
-			{
-				free(buffer);
-				buffer = binconcat_buffer;
-				buffer_size = binconcat_size;
-			}
-			else
-				return -1;
+	if (ec != 0)
+	{
+		error_code delete_ec;
+
+		/* Don't leave part of the file behind. */
+		_coco_close(destpath);
+		_coco_close(path);
+
+		delete_ec = _coco_delete(dstfile);
+
+		if (delete_ec != 0)
+		{
+			fprintf(stderr, "File write failed, then file delete failed.\n");
 		}
 
-		if (tokTranslate == 1)
-		{
-			if (buffer[0] == 0xff)
-			{
-				u_char *detokenize_buffer = NULL;
-				u_int detokenize_size;
-
-				/* File is already a tokenized BASIC file, de-tokenize it */
-				ec = _decb_detoken(buffer, buffer_size,
-						   (char **)
-						   &detokenize_buffer,
-						   &detokenize_size);
-
-				if (ec == 0)
-				{
-					free(buffer);
-					buffer = detokenize_buffer;
-					buffer_size = detokenize_size;
-
-					file_type = 0;
-					data_type = 0xff;
-				}
-				else
-				{
-					if (detokenize_buffer != NULL)
-						free(detokenize_buffer);
-					return -1;
-				}
-			}
-			else
-			{
-				unsigned char *entokenize_buffer = NULL;
-				u_int entokenize_size;
-
-				/* Tokenized file */
-				ec = _decb_entoken(buffer, buffer_size,
-						   &entokenize_buffer,
-						   &entokenize_size,
-						   destpath->type == DECB);
-
-				if (ec == 0)
-				{
-					free(buffer);
-					buffer = entokenize_buffer;
-					buffer_size = entokenize_size;
-
-					file_type = 0;
-					data_type = 0;
-
-					eolTranslate = 0;
-
-				}
-				else
-				{
-					if (entokenize_buffer != NULL)
-						free(entokenize_buffer);
-					return -1;
-				}
-			}
-		}
-
-		/* Translate only when crossing between native and CoCo formats. */
-		if (eolTranslate == 1
-		    && ((path->type == NATIVE) != (destpath->type == NATIVE)))
-		{
-			if (path->type == NATIVE && destpath->type != NATIVE)
-			{
-				/* source is native, destination is coco */
-
-				NativeToDECB((char *) buffer, buffer_size,
-						&translation_buffer,
-						&new_translation_size);
-
-				ec = _coco_write(destpath, translation_buffer,
-						&new_translation_size);
-
-				free(translation_buffer);
-			}
-			else if (path->type != NATIVE
-				 && destpath->type == NATIVE)
-			{
-				/* source is coco, destination is native */
-
-				DECBToNative((char *) buffer, buffer_size,
-						&translation_buffer,
-						&new_translation_size);
-				ec = _coco_write(destpath, translation_buffer,
-						&new_translation_size);
-
-				free(translation_buffer);
-			}
-		}
-		else
-		{
-			/* One-to-one writing of the data -- no translation needed. */
-
-			ec = _coco_write(destpath, buffer, &buffer_size);
-		}
-
-		if (ec == EOS_DF)
-		{
-			/* Delete file, and return disk full */
-			_coco_close(destpath);
-
-			ec = _coco_delete(dstfile);
-
-			if( ec != 0 )
-			{
-				fprintf(stderr, "File write failed, then file delete failed.\n");
-			}
-
-			return EOS_DF;
-		}
-
-		if (ec != 0)
-		{
-			return ec;
-		}
+		return ec;
 	}
 
 
@@ -569,12 +582,8 @@ static error_code CopyDECBFile(char *srcfile, char *dstfile, int eolTranslate,
 		}
 	}
 
-	// free whatever buffer ended up being
-	if (buffer)
-		free(buffer);
-
 	_coco_close(path);
 	_coco_close(destpath);
 
-	return (ec);
+	return (0);
 }

@@ -502,6 +502,8 @@ This command is intended for RBF disk images only.
 
 The dcheck command verifies the integrity of an RBF disk image's structure by running a series of internal tests to determine the veracity of the bitmap to the actual state of the file system.
 
+With -p, each questionable sector is listed with the pathlist of every file or directory that uses it, as `Sector $00000D in path: disk.dsk,./FILE`. File descriptors and sector numbers past the end of the disk, and sectors the image is too short to hold, are counted as bad file descriptor sectors.
+
 #### Examples
 
 Using dcheck to verify an RBF disk image:
@@ -891,6 +893,8 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 
 The ident command displays a summary of information about one or more OS-9 modules.
 
+Both OS-9/6809 and OS-9/68K modules are shown, and -s gives each a line of its own for either. ident stops at the first thing in a file that isn't a module. A module with a bad header parity, a size too small for its header, or a size past the end of the file stops ident with an error.
+
 #### Examples
     os9 ident l2tools,cmds/wcopy
     Header for : Wcopy
@@ -959,6 +963,8 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 
 The modbust command will create separate files, each containing an OS-9 module, from a single file that contains one or more merged OS-9 modules. The resulting files are created on the host file system, and the names of the files reflect the name of the module.
 
+Both OS-9/6809 and OS-9/68K modules are busted. A module whose header can't be right (a size smaller than its header or past the end of the file, or a name that doesn't end inside the module) stops modbust with an error, as does a module whose name isn't a plain file name, such as one with a `/` in it. The modules before it are still written.
+
 ---
 
 <h3 id="padrom">PADROM - Pad a file to a specific length</h3>
@@ -977,6 +983,8 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 #### Description
 
 The padrom command extends the size of a file to the passed size with the passed padding character.
+
+The pad character must be from 0 to 255. A file already bigger than the pad size is left as it is, and padrom stops there with an error that names the file.
 
 ---
 
@@ -1136,6 +1144,8 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 
 The copy command will create an exact copy of a file on either a Disk BASIC disk image or on the host file system. The -l option performs end of line translation when copying between the host file system and the Disk BASIC disk image. You should only use the -l option on text files, not binary files. If a file already exists on the destination disk image or file system, an error will be returned. If you want to force the copy, use the -r option.
 
+With two or more source files, the target must be a directory, a Disk BASIC image (`decb.dsk,`) or an HDB-DOS drive of one (`hdb.dsk,:3`); each file keeps its name there. With -c, a file that isn't a machine-language program, or whose blocks or postamble are cut short, is refused. A file that can't be converted, or that doesn't fit on the disk, is an error and leaves no file behind.
+
 #### Examples
 
 Copying a file from a Disk BASIC disk image to the host:
@@ -1191,7 +1201,7 @@ The dsave command copies each file from a disk or directory to another.
 
 dsave runs `decb copy` to do the copying, and by default the shell finds `decb` as it would any command. `-b=size` is accepted and ignored, since decb copy has no buffer size. Use -x to name the one to use, such as the one you just built. Without -e it only shows the commands. If a command fails, dsave stops and exits with its status.
 
-Disk BASIC has no directories, so a source directory that holds one is refused when dsave reaches it.
+Disk BASIC has no directories, so a source directory that holds one is refused when dsave reaches it. A Disk BASIC target needs its comma (`decb.dsk,`); a target that is a file without one is refused, since the copies would go to a folder of that name.
 
 ---
 
@@ -1318,6 +1328,8 @@ This command is intended for Disk BASIC disk image files only.
 
 fstat displays detailed information about a file.
 
+For a binary M/L program, fstat also lists the blocks LOADM would load, each with its start address and length in hexadecimal and decimal, and the exec address from its postamble. If the file goes on after the postamble with the symbol table that EDTASM's `/WS` switch writes, fstat lists its symbols and their values, newest first as EDTASM keeps them, and notes a macro's name, a symbol that was never defined, one defined twice with different values, and one that may be given a new value, such as `NARG`. Bytes after the postamble that aren't such a table, or that hold a symbol name with a character that isn't printable, are only counted.
+
 #### Example
 	decb fstat DISK.DSK,FILE.DOC
 	File Information for DISK.DSK,FILE.DOC
@@ -1327,6 +1339,23 @@ fstat displays detailed information about a file.
 	  First granule      : 31
 	  Last sector        : 185 bytes
 	  FAT chain          : [31:2304] [28:1465]
+
+	decb fstat DISK.DSK,PROG.BIN
+	File Information for DISK.DSK,PROG.BIN
+	  File type          : M/L Program
+	  Data type          : Binary
+	  File size          : 52 bytes
+	  First granule      : 34
+	  Last sector        : 52 bytes
+	  FAT chain          : [34:52]
+	  LOADM blocks       :
+	    Block 1          : start $0E00 (3584), length $0007 (7)
+	    Block 2          : start $0F00 (3840), length $0002 (2)
+	  Exec address       : $0E00 (3584)
+	  Symbol table       : 3 symbols
+	    DONE   $0004 (4)
+	    START  $0E00 (3584)
+	    LOOP   $0E05 (3589)
 
 ---
 
@@ -1474,7 +1503,9 @@ This command is intended to work on the host file system only.
 </table>
 #### Description
 
-The bulkerase command creates a file on the host file system which itself is an empty Cassette BASIC image. This image can then be used to hold files.
+The bulkerase command creates a file on the host file system which itself is an empty Cassette BASIC image. This image can then be used to hold files. The name decides the kind of image: a name ending in `.wav` makes a WAV file of silence, and one ending in `.cas` or `.c10` makes an empty CAS file. Other names are skipped. An existing file is emptied.
+
+The options apply to WAV files only. `-b` must be 8, 16, 24 or 32, `-s` above 0, and `-l` not negative. If an image can't be made, bulkerase says so and exits with an error once it has tried the others.
 
 #### Examples
 
@@ -1520,7 +1551,7 @@ This command is intended for Cassette BASIC images only.
 
 #### Description
 
-fstat displays detailed information about a file.
+fstat displays detailed information about a file: its type, whether it is ASCII or binary, whether it is written with gaps between blocks, and, for a machine language program, its load and execution addresses. A value Color BASIC doesn't write is shown in hex. A file that isn't on a cassette image is reported as such. If any file given can't be opened, fstat still shows the others, and exits with an error.
 
 #### Example
 	cecb fstat test.wav,HELLO
@@ -1679,6 +1710,8 @@ This command will work on Disk BASIC, RBF disk image files and Cassette image as
 #### Description
 
 The copy command adds a file to the end of a cassette image, or copies a file from a cassette image to the host file system or a disk image. The -l option performs end of line translation when copying between the host file system and the cassette image. You should only use the -l option on text files, not binary files. There is no -r option: a file copied to a cassette image is always added after what is already there.
+
+The -f option reads S0, S1, S5, S6 and S9 records, in upper or lower case, and makes a machine-language program of a block for each S1 record. Records with addresses wider than 16 bits (S2, S3, S7 and S8), a bad checksum, or a line that isn't an S-record are refused with the line number.
 
 #### Examples
 

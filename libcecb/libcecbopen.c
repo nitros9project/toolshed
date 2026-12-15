@@ -143,13 +143,12 @@ error_code _cecb_create(cecb_path_id * path, char *pathlist, int mode,
 		fseek((*path)->fd, 0, SEEK_END);
 		(*path)->cas_total_bytes = ftell((*path)->fd);
 
+		/* A file added to the end starts on a byte of its own, as
+		   one written by itself would, rather than on the last bit
+		   of the image, which left every file after the first one
+		   bit out of step with the image's bytes. */
 		if ((*path)->play_at == LONG_MAX)
-		{
-			if ((*path)->cas_total_bytes == 0)
-				(*path)->play_at = 0;
-			else
-				(*path)->play_at = ((*path)->cas_total_bytes * 8) - 1;
-		}
+			(*path)->play_at = (*path)->cas_total_bytes * 8;
 		
 		(*path)->cas_start_byte = (*path)->cas_current_byte = (*path)->play_at / 8;
 		(*path)->cas_start_bit = (*path)->cas_current_bit = 0x01 << ((*path)->play_at % 8);
@@ -301,6 +300,15 @@ error_code _cecb_open(cecb_path_id * path, char *pathlist, int mode)
 	else
 	{
 		(*path)->israw = 0;
+
+		/* A file is not a directory. Without this, copy took a file
+		   that was already on the tape for a directory, and named the
+		   next file it wrote there by adding the source's name. */
+		if (mode & FAM_DIR)
+		{
+			term_pd(*path);
+			return EOS_SN;
+		}
 	}
 
 	if (mode & FAM_RAW)

@@ -19,7 +19,7 @@ double silence_length = 0.5;
 /* Help message */
 static char const *const helpMessage[] = {
 	"Syntax: bulkerase {[<opts>]} {<file> [<...>]} {[<opts>]}\n",
-	"Usage:  Create cassette image files, WAV for CAS.\n",
+	"Usage:  Create empty cassette image files, WAV, CAS or C10.\n",
 	"Options:\n",
 	"     -s<num>  = Sample rate of WAV file (11025, 22050, 44100, etc. Default: 22050).\n",
 	"     -b<num>  = Bits per sample of WAV file (8, 16, 24, 32, default: 16).\n",
@@ -31,6 +31,7 @@ static char const *const helpMessage[] = {
 int cecbbulkerase(int argc, char *argv[])
 {
 	error_code ec = 0;
+	error_code result = 0;
 	char *p = NULL;
 	int i;
 
@@ -79,6 +80,26 @@ int cecbbulkerase(int argc, char *argv[])
 	}
 
 
+	if (bits_per_sample != 8 && bits_per_sample != 16
+	    && bits_per_sample != 24 && bits_per_sample != 32)
+	{
+		fprintf(stderr, "%s: -b must be 8, 16, 24 or 32\n", argv[0]);
+		return (EOS_IA);
+	}
+
+	if (sample_rate <= 0)
+	{
+		fprintf(stderr, "%s: -s must be a sample rate above 0\n", argv[0]);
+		return (EOS_IA);
+	}
+
+	if (!(silence_length >= 0))
+	{
+		fprintf(stderr, "%s: -l must not be negative\n", argv[0]);
+		return (EOS_IA);
+	}
+
+
 	/* 2. Walk command line for pathnames. */
 
 	for (i = 1; i < argc; i++)
@@ -91,16 +112,28 @@ int cecbbulkerase(int argc, char *argv[])
 		{
 			p = argv[i];
 
-			if (strendcasecmp(argv[i], WAV_FILE_EXTENSION))
+			if (strendcasecmp(argv[i], WAV_FILE_EXTENSION) != 0
+			    && strendcasecmp(argv[i], CAS_FILE_EXTENSION) != 0
+			    && strendcasecmp(argv[i], C10_FILE_EXTENSION) != 0)
 			{
-				printf("Skipping %s, not WAV file.\n", argv[i]);
+				printf("Skipping %s, not a WAV, CAS or C10 file.\n", argv[i]);
 				continue;
 			}
-			
+
 			ec = _cecb_bulkerase(argv[i], sample_rate,
 					     bits_per_sample, silence_length);
 
-			if (ec == 0)
+			if (ec != 0)
+			{
+				fprintf(stderr,
+					"%s: cannot open virtual cassette: %s\n\n",
+					argv[0], argv[i]);
+				if (result == 0)
+				{
+					result = ec;
+				}
+			}
+			else if (strendcasecmp(argv[i], WAV_FILE_EXTENSION) == 0)
 			{
 				printf("Creating WAV file: %s\n", argv[i]);
 				printf("      Sample Rate: %d\n",
@@ -112,9 +145,7 @@ int cecbbulkerase(int argc, char *argv[])
 			}
 			else
 			{
-				fprintf(stderr,
-					"%s: cannot open virtual cassette: %s\n\n",
-					argv[0], argv[i]);
+				printf("Creating CAS file: %s\n\n", argv[i]);
 			}
 		}
 	}
@@ -125,6 +156,5 @@ int cecbbulkerase(int argc, char *argv[])
 		return (0);
 	}
 
-
-	return (0);
+	return (result);
 }

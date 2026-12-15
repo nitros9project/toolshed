@@ -12,6 +12,7 @@ extern "C" {
 
 
 /* ERROR CODES */
+#define EOS_BMID		205	/* OS-9's E$BMID: not a usable module */
 #define EOS_PADROM		258
 
 

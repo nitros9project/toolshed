@@ -8,6 +8,7 @@
 #include <cocopath.h>
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
 
 static char *strcatdup(char *orig, char *cat1, char *cat2);
 static error_code ParseFDSegList(fd_stats * fd, u_int dd_tot, char *path,
@@ -121,8 +122,6 @@ int os9dcheck(int argc, char *argv[])
 
 		if (ec != 0)
 		{
-			fprintf(stderr, "%s: error %d opening '%s'\n",
-				argv[0], ec, p);
 			return (ec);
 		}
 	}
@@ -146,13 +145,21 @@ static int do_dcheck(char **argv, char *p)
 	unsigned char *secondaryBitmap;
 	char *newName;
 	char os9pathlist[256];
+	char volume[sizeof(((lsn0_sect *) 0)->dd_nam) + 1];
+	u_int dd_tot, i;
 	double size;
 
 	if (strchr(p, ',') != 0)
 	{
 		fprintf(stderr,
 			"Cannot disk check an OS-9 file, only OS-9 disks.\n");
-		return 1;
+		return EOS_BPNAM;
+	}
+
+	if (strlen(p) + 3 >= sizeof(os9pathlist))
+	{
+		fprintf(stderr, "%s: the name '%s' is too long\n", argv[0], p);
+		return EOS_BPNAM;
 	}
 
 	gFolderCount = 0;
@@ -161,15 +168,9 @@ static int do_dcheck(char **argv, char *p)
 	gFnotA = gAnotF = 0;
 	gBadFD = 0;
 
+	/* The disk's root, opened raw */
 	strcpy(os9pathlist, p);
-
-	/* if the user forgot to add the ',', do it for them */
-	if (strchr(os9pathlist, ',') == NULL)
-	{
-		strcat(os9pathlist, ",.");
-	}
-
-	strcat(os9pathlist, "@");
+	strcat(os9pathlist, ",.@");
 
 	/* open a path to the device */
 	ec = _os9_open(&os9_path, os9pathlist, FAM_READ);
@@ -187,8 +188,23 @@ static int do_dcheck(char **argv, char *p)
 		return (ec);
 	}
 
-	OS9StringToCString(os9_path->lsn0->dd_nam);
-	printf("Volume - '%s' in file: %s\n", os9_path->lsn0->dd_nam, p);
+	/* The name ends at a byte with bit 7 set, or at the end of its field. */
+	for (i = 0; i < sizeof(os9_path->lsn0->dd_nam); i++)
+	{
+		u_char c = os9_path->lsn0->dd_nam[i];
+
+		if (c == 0)
+			break;
+		volume[i] = (char) (c & 0x7F);
+		if (c & 0x80)
+		{
+			i++;
+			break;
+		}
+	}
+	volume[i] = '\0';
+
+	printf("Volume - '%s' in file: %s\n", volume, p);
 	printf("$%4.4X bytes in allocation map\n",
 	       int2(os9_path->lsn0->dd_map));
 
@@ -197,7 +213,8 @@ static int do_dcheck(char **argv, char *p)
 	if (cluster_size == 0)
 	{
 		printf("Disk format error: Sectors per cluster cannot be zero.\n");
-		return -1;
+		_os9_close(os9_path);
+		return EOS_IA;
 	}
 
 	if (cluster_size == 1)
@@ -205,8 +222,8 @@ static int do_dcheck(char **argv, char *p)
 	else
 		printf("%d sectors per cluster\n", cluster_size);
 
-	printf("$%6.6X total sectors on media\n",
-	       int3(os9_path->lsn0->dd_tot));
+	dd_tot = int3(os9_path->lsn0->dd_tot);
+	printf("$%6.6X total sectors on media\n", dd_tot);
 	printf("Sector $%6.6X is start of root directory file descriptor\n",
 	       int3(os9_path->lsn0->dd_dir));
 
@@ -214,17 +231,14 @@ static int do_dcheck(char **argv, char *p)
    This allows us to track wether a partial cluster is (incorrectly) allocated.
    It also makes it easier to determine if sectors are allocated multiple times.
 */
-	secondaryBitmap =
-		(unsigned char *) malloc((int3(os9_path->lsn0->dd_tot) + 7) /
-					 8);
+	secondaryBitmap = (unsigned char *) calloc(1, (dd_tot + 7) / 8 + 1);
 
 	if (secondaryBitmap == NULL)
 	{
 		printf("Failed to allocate memory for the secondary bitmap.\n");
-		return -1;
+		_os9_close(os9_path);
+		return EOS_MF;
 	}
-
-	memset(secondaryBitmap, 0, (int3(os9_path->lsn0->dd_tot) + 7) / 8);
 
 	/* Allocate LSN0 in secondary bitmap */
 	_os9_allbit(secondaryBitmap, 0, 1);
@@ -241,12 +255,27 @@ static int do_dcheck(char **argv, char *p)
 
 	printf("Building secondary allocation map...\n");
 	newName = strcatdup(p, ",.", "");
-	BuildSecondaryAllocationMap(os9_path, int3(os9_path->lsn0->dd_dir),
-				    newName, secondaryBitmap);
+	if (newName == NULL)
+	{
+		free(secondaryBitmap);
+		_os9_close(os9_path);
+		return EOS_MF;
+	}
+	ec = BuildSecondaryAllocationMap(os9_path, int3(os9_path->lsn0->dd_dir),
+					 newName, secondaryBitmap);
+	free(newName);
+	if (ec != 0)
+	{
+		fprintf(stderr, "%s: error %d checking '%s'\n", argv[0], ec, p);
+		FreeQuestionableMemory();
+		free(secondaryBitmap);
+		_os9_close(os9_path);
+		return ec;
+	}
 
 	printf("Comparing primary and secondary allocation maps...\n");
 	CompareAllocationMap(os9_path->bitmap, secondaryBitmap,
-			     int3(os9_path->lsn0->dd_tot), cluster_size);
+			     dd_tot, cluster_size);
 
 	if (pOption == 1)
 	{
@@ -254,6 +283,10 @@ static int do_dcheck(char **argv, char *p)
 		{
 			printf("\nPathlists for questionable clusters\n");
 			PathlistsForQuestionableClusters();
+		}
+		else
+		{
+			FreeQuestionableMemory();
 		}
 	}
 	else
@@ -272,13 +305,11 @@ static int do_dcheck(char **argv, char *p)
 
 		if (gPreAllo > 0 || gFnotA > 0 || gBadFD > 0)
 		{
-			printf("\n'%s' file structure is NOT intact\n",
-			       os9_path->lsn0->dd_nam);
+			printf("\n'%s' file structure is NOT intact\n", volume);
 		}
 		else
 		{
-			printf("\n'%s' file structure is intact\n",
-			       os9_path->lsn0->dd_nam);
+			printf("\n'%s' file structure is intact\n", volume);
 		}
 	}
 
@@ -295,7 +326,7 @@ static int do_dcheck(char **argv, char *p)
 
 	printf("%d files\n", gFileCount);
 
-	return (ec);
+	return (0);
 }
 
 
@@ -308,12 +339,24 @@ static error_code BuildSecondaryAllocationMap(os9_path_id os9_path,
 					      unsigned char *secondaryBitmap)
 {
 	error_code ec = 0;
-	fd_stats *dir_fd, *file_fd;
-	u_int dd_tot, fd_siz, count, i, j, k;
-	os9_dir_entry *dEnt;	/* Each entry is 32 bytes long */
+	fd_stats *dir_fd = NULL, *file_fd = NULL;
+	u_int dd_tot, fd_siz, count, i, j, k, n;
+	os9_dir_entry *dEnt = NULL;	/* Each entry is 32 bytes long */
 	Fd_seg theSeg;
 	char *newPath;
+	char name[D_NAMELEN + 1];
 	int bps = os9_path->bps;
+
+	dd_tot = int3(os9_path->lsn0->dd_tot);
+
+	/* The sectors of a disk are 0 to dd_tot - 1. */
+	if ((u_int) dir_lsn >= dd_tot)
+	{
+		printf("Directory %s has its file descriptor at $%6.6X, past the end of the disk\n",
+		       path, dir_lsn);
+		gBadFD++;
+		return (0);
+	}
 
 	/* Check if this directory has already been drilled into */
 
@@ -329,177 +372,148 @@ static error_code BuildSecondaryAllocationMap(os9_path_id os9_path,
 	/* Allocate directory file descriptor LSN in secondary allocation map */
 
 	_os9_allbit(secondaryBitmap, dir_lsn, 1);
+	AddPathToBit(dir_lsn, path);
 	gFolderCount++;
 
-	dd_tot = int3(os9_path->lsn0->dd_tot);
-
 	dir_fd = (fd_stats *) malloc(bps);
-	if (dir_fd == NULL)
+	dEnt = (os9_dir_entry *) malloc(bps);
+	file_fd = (fd_stats *) malloc(bps);
+	if (dir_fd == NULL || dEnt == NULL || file_fd == NULL)
 	{
-		printf("Out of memory, terminating (001).\n");
-		exit(-1);
+		ec = EOS_MF;
+		goto done;
 	}
 
 	if (read_lsn(os9_path, dir_lsn, dir_fd) != bps)
 	{
-		printf("Sector wrong size, terminating (001).\n");
-		printf("LSN: %d\n", dir_lsn);
-		exit(-1);
+		printf("Directory %s: its file descriptor at $%6.6X can't be read\n", path, dir_lsn);
+		gBadFD++;
+		goto done;
 	}
 
 	/* Parse segment list of directory, report any problems */
-	ec = ParseFDSegList(dir_fd, dd_tot, path, secondaryBitmap);
-
-	if (ec != 0)
+	if (ParseFDSegList(dir_fd, dd_tot, path, secondaryBitmap) != 0)
 	{
 		printf("File descriptor for directory %s is bad. Will not open directory file.\n", path);
-		ec = 0;
+		goto done;
 	}
-	else
+
+	/* Now open directory file and parse contents */
+	fd_siz = int4(dir_fd->fd_siz);
+	count = 0;
+
+	for (i = 0; i < NUM_SEGS && int3(dir_fd->fd_seg[i].lsn) != 0 && count < fd_siz; i++)
 	{
-		/* Now open directory file and parse contents */
-		fd_siz = int4(dir_fd->fd_siz);
-		count = 0;
-		i = 0;
+		theSeg = &(dir_fd->fd_seg[i]);
 
-		while (i < NUM_SEGS && int3(dir_fd->fd_seg[i].lsn) != 0)
+		for (j = 0; j < int2(theSeg->num) && count < fd_siz; j++)
 		{
-			theSeg = &(dir_fd->fd_seg[i]);
+			u_int lsn = int3(theSeg->lsn) + j;
 
-			if (count > fd_siz)
+			if (read_lsn(os9_path, lsn, dEnt) != bps)
 			{
-				break;
-			}
-
-			if (int2(theSeg->num) > dd_tot)
-			{
-				printf("File: %s contains a bad segment (%d > %d)\n", path, int2(theSeg->num), dd_tot);
+				printf("Directory %s: sector $%6.6X can't be read\n", path, lsn);
 				gBadFD++;
-				break;
+				count += bps;
+				continue;
 			}
 
-			for (j = 0; j < int2(theSeg->num); j++)
+			for (k = 0; k < (bps / sizeof(os9_dir_entry)); k++)
 			{
+				u_int file_lsn;
+
+				count += sizeof(os9_dir_entry);
 				if (count > fd_siz)
-					break;
-
-				if (int3(theSeg->lsn) + j > dd_tot)
 				{
-					printf("File: %s, contains bad LSN (%d > %d)\n", path, int3(theSeg->lsn) + j, dd_tot);
-					count += 256;
-					gBadFD++;
 					break;
 				}
 
-				dEnt = (os9_dir_entry *) malloc(bps);
-				if (dEnt == NULL)
+				if (dEnt[k].name[0] == 0)
 				{
-					printf("Out of memory, terminating (002).\n");
-					exit(-1);
+					continue;
 				}
 
-				if (read_lsn
-				    (os9_path, int3(theSeg->lsn) + j,
-				     dEnt) != bps)
+				/* A name ends with bit 7 set, or fills its field. */
+				for (n = 0; n < D_NAMELEN; n++)
 				{
-					int temp = int3(theSeg->lsn) + j;
-
-					printf("Sector wrong size, terminating (002).\nLSN: %d\n", temp);
-					exit(-1);
-				}
-
-				for (k = 0; k < (bps / sizeof(os9_dir_entry));
-				     k++)
-				{
-					count += sizeof(os9_dir_entry);
-					if (count > fd_siz)
+					name[n] = (char) (dEnt[k].name[n] & 0x7F);
+					if (dEnt[k].name[n] & 0x80)
 					{
+						n++;
 						break;
 					}
+				}
+				name[n] = '\0';
 
-					if (dEnt[k].name[0] == 0)
+				if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+				{
+					continue;
+				}
+
+				newPath = strcatdup(path, "/", name);
+				if (newPath == NULL)
+				{
+					ec = EOS_MF;
+					goto done;
+				}
+
+				file_lsn = int3(dEnt[k].lsn);
+				if (file_lsn >= dd_tot)
+				{
+					printf("File: %s, contains bad LSN\n", newPath);
+					gBadFD++;
+					free(newPath);
+					continue;
+				}
+
+				if (read_lsn(os9_path, file_lsn, file_fd) != bps)
+				{
+					printf("File: %s, its file descriptor at $%6.6X can't be read\n",
+					       newPath, file_lsn);
+					gBadFD++;
+					free(newPath);
+					continue;
+				}
+
+				/* If actually a directory? */
+				if ((file_fd->fd_att & FAP_DIR) == 0)
+				{
+					/* No, file is a file */
+					AddPathToBit(file_lsn, newPath);
+					if (_os9_ckbit(secondaryBitmap, file_lsn) != 0)
 					{
-						continue;
-					}
-
-					OS9StringToCString(dEnt[k].name);
-
-					if (strcmp((char *) dEnt[k].name, ".")
-					    == 0)
-					{
-						continue;
-					}
-					if (strcmp
-					    ((char *) dEnt[k].name,
-					     "..") == 0)
-					{
-						continue;
-					}
-
-					newPath =
-						strcatdup(path, "/",
-							  (char *) dEnt[k].
-							  name);
-
-					if (int3(dEnt[k].lsn) > dd_tot)
-					{
-						printf("File: %s, contains bad LSN\n", newPath);
-						free(newPath);
-						continue;
-					}
-
-					file_fd = (fd_stats *) malloc(bps);
-					if (file_fd == NULL)
-					{
-						printf("Out of memory, terminating (003).\n");
-						exit(-1);
-					}
-
-					if (read_lsn
-					    (os9_path, int3(dEnt[k].lsn),
-					     file_fd) != bps)
-					{
-						printf("Sector wrong size, terminating (003).\n");
-						printf("LSN: %d\n",
-						       int3(dEnt[k].lsn));
-						exit(-1);
-					}
-
-					/* If actually a directory? */
-					if ((file_fd->fd_att & FAP_DIR) == 0)
-					{
-						/* No, file is a file */
-						_os9_allbit(secondaryBitmap,
-							    int3(dEnt[k].lsn),
-							    1);
-
-						gFileCount++;
-						ParseFDSegList(file_fd,
-							       dd_tot,
-							       newPath,
-							       secondaryBitmap);
+						printf("Sector $%6.6X was previously allocated\n", file_lsn);
+						AddQuestionableCluster(file_lsn);
+						gPreAllo++;
 					}
 					else
 					{
-						/* Yes, go do directory */
-						ec = BuildSecondaryAllocationMap(os9_path, int3(dEnt[k].lsn), newPath, secondaryBitmap);
-						if (ec != 0)
-						{
-							return (ec);
-						}
+						_os9_allbit(secondaryBitmap, file_lsn, 1);
 					}
 
-					free(file_fd);
-					free(newPath);
+					gFileCount++;
+					ParseFDSegList(file_fd, dd_tot, newPath,
+						       secondaryBitmap);
+				}
+				else
+				{
+					/* Yes, go do directory */
+					ec = BuildSecondaryAllocationMap(os9_path, file_lsn, newPath, secondaryBitmap);
+					if (ec != 0)
+					{
+						free(newPath);
+						goto done;
+					}
 				}
 
-				free(dEnt);
+				free(newPath);
 			}
-
-			i++;
 		}
 	}
 
+done:
+	free(file_fd);
+	free(dEnt);
 	free(dir_fd);
 
 	return (ec);
@@ -526,6 +540,7 @@ static error_code ParseFDSegList(fd_stats * fd, u_int dd_tot, char *path,
 		{
 			printf("*** Bad FD segment ($%6.6X-$%6.6X) for file: %s (Segement index: %d)\n", int3(theSeg->lsn), int3(theSeg->lsn) + num, path, i);
 			gBadFD++;
+			ec = 1;
 			i++;
 			continue;
 		}
@@ -604,7 +619,7 @@ static error_code CompareAllocationMap(unsigned char *primaryAlloMap,
 				if (p == 0)
 				{
 					printf("Logical sector %d ($%6.6X) of cluster %d ($%6.6X) in file structure but not in allocation map\n", LSN, LSN, i, i);
-					AddQuestionableCluster(i);
+					AddQuestionableCluster(LSN);
 					gFnotA++;
 				}
 
@@ -634,7 +649,7 @@ static void PathlistsForQuestionableClusters(void)
 		while (bitpath != NULL)
 		{
 			if (qCluster->lsn == bitpath->lsn)
-				printf("Cluster $%6.6X in path: %s\n",
+				printf("Sector $%6.6X in path: %s\n",
 				       qCluster->lsn, bitpath->path);
 
 			bitpath = bitpath->next;
@@ -702,6 +717,12 @@ static void AddQuestionableCluster(int cluster)
 {
 	qCluster_t *curCluster;
 
+	for (curCluster = qCluster; curCluster != NULL; curCluster = curCluster->next)
+	{
+		if (curCluster->lsn == cluster)
+			return;
+	}
+
 	curCluster = (qCluster_t *) malloc(sizeof(qCluster_t));
 	if (curCluster == NULL)
 		return;
@@ -721,6 +742,11 @@ static void AddPathToBit(int lsn, char *path)
 
 	bitPath->lsn = lsn;
 	bitPath->path = (char *) strdup(path);
+	if (bitPath->path == NULL)
+	{
+		free(bitPath);
+		return;
+	}
 	bitPath->next = gBitPaths;
 	gBitPaths = bitPath;
 }
