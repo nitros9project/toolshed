@@ -13,7 +13,10 @@ static void consider(long long offset, diskimage_byte_info *info, const diskimag
 	if (offset >= region->start && offset < region->end)
 	{
 		if (info->region.kind == DISKIMAGE_BYTE_GAP || region->kind == DISKIMAGE_BYTE_ID)
+		{
 			info->region = *region;
+			info->region.index = (u_int)((offset - region->start) / region->step);
+		}
 	}
 	else if (region->end <= offset &&
 		 (!info->has_previous || region->end > info->previous.end))
@@ -80,6 +83,7 @@ static void linear_byte(diskimage_id disk, long long offset, diskimage_byte_info
 		region->start++;
 	}
 	region->kind = DISKIMAGE_BYTE_DATA;
+	region->index = (u_int)(offset - region->start);
 }
 
 
@@ -107,6 +111,11 @@ error_code _diskimage_query_byte(diskimage_id disk, long long offset, diskimage_
 	if (disk->linear || disk->format == DISKIMAGE_JVC)
 	{
 		linear_byte(disk, offset, info);
+		return 0;
+	}
+	if (disk->format == DISKIMAGE_HFE)
+	{
+		di_hfe_query_byte(disk, offset, info);
 		return 0;
 	}
 	gap_start = disk->data_start;

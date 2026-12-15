@@ -7,6 +7,11 @@
 #include "queue.h"
 #include "cocotypes.h"
 #include "cococonv.h"
+#include "cocopath.h"
+#include <errno.h>
+#include <sys/stat.h>
+#include <time.h>
+#include "testposix.h"
 
 static void check_delete_position(int count, int position)
 {
@@ -191,6 +196,160 @@ static void test_decb_string_round_trip(void)
 	ASSERT_STRING_EQUALS("A", (char *) out);
 }
 
+/* Every OS-9 permission bit has a host bit of its own, so converting there
+   and back keeps them all; the directory bit picks the kind of file. Windows
+   has no permissions for others, so there only the owner's are kept. */
+static void test_permissions_round_trip(void)
+{
+	int attrs, unix_perms, back;
+#if defined(WIN32)
+	const int kept = FAP_READ | FAP_WRITE | FAP_EXEC;
+#else
+	const int kept = FAP_READ | FAP_WRITE | FAP_EXEC | FAP_PREAD | FAP_PWRITE | FAP_PEXEC;
+#endif
+
+	for (attrs = 0; attrs < 0x40; attrs++)
+	{
+		unix_perms = CoCoToUnixPerms(attrs);
+		back = UnixToCoCoPerms(unix_perms);
+		ASSERT_EQUALS(attrs & kept, back);
+		ASSERT("a file", S_ISREG(unix_perms));
+	}
+	ASSERT("a directory", S_ISDIR(CoCoToUnixPerms(FAP_DIR | FAP_READ)));
+	ASSERT_EQUALS(S_IRUSR | S_IWUSR, CoCoToUnixPerms(FAP_READ | FAP_WRITE) & 0777);
+	ASSERT_EQUALS(FAP_EXEC, UnixToCoCoPerms(S_IFREG | S_IXUSR));
+#if !defined(WIN32)
+	ASSERT_EQUALS(S_IRUSR | S_IWUSR | S_IROTH, CoCoToUnixPerms(FAP_READ | FAP_WRITE | FAP_PREAD) & 0777);
+	ASSERT_EQUALS(FAP_EXEC | FAP_PEXEC, UnixToCoCoPerms(S_IFREG | S_IXUSR | S_IXOTH));
+	/* Group bits have no OS-9 counterpart. */
+	ASSERT_EQUALS(0, UnixToCoCoPerms(S_IRGRP | S_IWGRP | S_IXGRP));
+#endif
+}
+
+/* Each OS-9 error that has a host errno comes back as itself. */
+static void test_error_round_trip(void)
+{
+	error_code codes[] = {EOS_FNA, EOS_PNNF, EOS_BMODE, EOS_FAE, EOS_PTHFUL, EOS_DF, EOS_BPNAM};
+	size_t i;
+
+	for (i = 0; i < sizeof(codes) / sizeof(codes[0]); i++)
+	{
+		ASSERT_EQUALS(codes[i], UnixToCoCoError(CoCoToUnixError(codes[i])));
+	}
+	ASSERT_EQUALS(0, CoCoToUnixError(0));
+	ASSERT_EQUALS(-1, CoCoToUnixError(EOS_EOF));
+
+	ASSERT_EQUALS(0, UnixToCoCoError(0));
+	ASSERT_EQUALS(EOS_FNA, UnixToCoCoError(EPERM));
+	ASSERT_EQUALS(EOS_FNA, UnixToCoCoError(ENOTDIR));
+	ASSERT_EQUALS(EOS_PNNF, UnixToCoCoError(EIO));
+	ASSERT_EQUALS(EOS_PTHFUL, UnixToCoCoError(EMFILE));
+	ASSERT_EQUALS(EOS_BMODE, UnixToCoCoError(EROFS));
+	/* Others pass through unchanged. */
+	ASSERT_EQUALS(EINTR, UnixToCoCoError(EINTR));
+}
+
+/* An OS-9 string ends with the byte whose top bit is set. */
+static void test_os9_strings(void)
+{
+	u_char name[8] = "ABC";
+	u_char one[2] = { 'Z' | 0x80, 'Q' };
+	u_char longer[8] = { 'A', 'B', 'C' | 0x80, 'D', 'E', 0 };
+
+	CStringToOS9String(name);
+	ASSERT_MEM_EQUALS("AB\xC3", name, 3);
+	ASSERT_EQUALS(3, OS9Strlen(name));
+	OS9StringToCString(name);
+	ASSERT_STRING_EQUALS("ABC", (char *) name);
+
+	ASSERT_EQUALS(1, OS9Strlen(one));
+	ASSERT_EQUALS(3, OS9Strlen(longer));
+	OS9StringToCString(longer);
+	ASSERT_STRING_EQUALS("ABC", (char *) longer);
+}
+
+/* Blanks after a short extension are not part of the name. */
+static void test_decb_string_short_extension(void)
+{
+	u_char name[8], ext[3];
+	u_char out[13];
+
+	CStringToDECBString(name, ext, (u_char *) "README.T");
+	ASSERT_MEM_EQUALS("README  ", name, 8);
+	ASSERT_MEM_EQUALS("T  ", ext, 3);
+	DECBStringToCString(name, ext, out);
+	ASSERT_STRING_EQUALS("README.T", (char *) out);
+
+	CStringToDECBString(name, ext, (u_char *) "FULLNAME.EX");
+	DECBStringToCString(name, ext, out);
+	ASSERT_STRING_EQUALS("FULLNAME.EX", (char *) out);
+}
+
+/* Put the environment's SOURCE_DATE_EPOCH back as it was. */
+static void restore_epoch(const char *saved)
+{
+	if (saved != NULL)
+	{
+		setenv("SOURCE_DATE_EPOCH", saved, 1);
+	}
+	else
+	{
+		unsetenv("SOURCE_DATE_EPOCH");
+	}
+}
+
+/* With SOURCE_DATE_EPOCH set to a time, every timestamp is that time, in
+   UTC, so builds are the same wherever they run. Without it, or with a value
+   that isn't a time, they are the time given, in local time. */
+static void test_source_date_epoch(void)
+{
+	char saved_value[64];
+	const char *saved = getenv("SOURCE_DATE_EPOCH");
+	char os9time[5];
+	time_t given = 1234567890;	/* 2009-02-13 23:31:30 UTC */
+	time_t now, got;
+	struct tm *local;
+	const char *bad[] = {"", "12abc", "-5"};
+	size_t i;
+	int ok;
+
+	if (saved != NULL)
+	{
+		strncpy(saved_value, saved, sizeof(saved_value) - 1);
+		saved_value[sizeof(saved_value) - 1] = '\0';
+		saved = saved_value;
+	}
+
+	setenv("SOURCE_DATE_EPOCH", "1000000000", 1);	/* 2001-09-09 01:46:40 UTC */
+	got = GetSafeTimestamp();
+	UnixToOS9Time(given, os9time);
+	restore_epoch(saved);
+	ASSERT_EQUALS(1000000000, (long long) got);
+	ASSERT_EQUALS(101, os9time[0]);
+	ASSERT_EQUALS(9, os9time[1]);
+	ASSERT_EQUALS(9, os9time[2]);
+	ASSERT_EQUALS(1, os9time[3]);
+	ASSERT_EQUALS(46, os9time[4]);
+
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+	{
+		setenv("SOURCE_DATE_EPOCH", bad[i], 1);
+		now = time(NULL);
+		got = GetSafeTimestamp();
+		UnixToOS9Time(given, os9time);
+		restore_epoch(saved);
+		ok = got >= now && got - now < 60;
+		ASSERT("a value that isn't a time is ignored", ok);
+		local = localtime(&given);
+		ASSERT("so is a local time", local != NULL);
+		ASSERT_EQUALS(local->tm_year, os9time[0]);
+		ASSERT_EQUALS(local->tm_mon + 1, os9time[1]);
+		ASSERT_EQUALS(local->tm_mday, os9time[2]);
+		ASSERT_EQUALS(local->tm_hour, os9time[3]);
+		ASSERT_EQUALS(local->tm_min, os9time[4]);
+	}
+}
+
 int main(void)
 {
 	RUN(test_delete_tail);
@@ -206,6 +365,11 @@ int main(void)
 	RUN(test_native_to_decb_dos_with_lone_lf);
 	RUN(test_decb_string_blank_name);
 	RUN(test_decb_string_round_trip);
+	RUN(test_permissions_round_trip);
+	RUN(test_error_round_trip);
+	RUN(test_os9_strings);
+	RUN(test_decb_string_short_extension);
+	RUN(test_source_date_epoch);
 
 	return TEST_REPORT();
 }

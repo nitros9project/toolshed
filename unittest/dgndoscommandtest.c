@@ -133,6 +133,21 @@ static void test_dskinit(void)
 	ASSERT_RUN(1, DGNDOS "dskinit -fnope " TEST_IMAGE QUIET);
 	ASSERT_RUN(0, DGNDOS "dskinit -fdmk " TEST_IMAGE);
 	ASSERT_RUN(0, DGNDOS "free " TEST_IMAGE QUIET);
+	remove(TEST_IMAGE);
+
+	/* HFE, and a DMK with tracks of HFE length */
+	ASSERT_RUN(0, DGNDOS "dskinit -fhfe -s2 " TEST_IMAGE);
+	ASSERT_RUN(0, DGNDOS "info " TEST_IMAGE CAPTURE);
+	read_output();
+	ASSERT("the image is HFE", strstr(output, "is an HFE disk image") != NULL);
+	ASSERT("Dragon DOS is found", strstr(output, "Dragon DOS") != NULL);
+	remove(TEST_IMAGE);
+	ASSERT_RUN(0, DGNDOS "dskinit -fdmk -Lhfe " TEST_IMAGE);
+	ASSERT_EQUALS(16 + 40 * 0x1900, file_size(TEST_IMAGE, image, sizeof(image)));
+	ASSERT_RUN(0, DGNDOS "free " TEST_IMAGE QUIET);
+	remove(TEST_IMAGE);
+	ASSERT_RUN(1, DGNDOS "dskinit -Lhfe " TEST_IMAGE QUIET);
+	ASSERT_RUN(1, DGNDOS "dskinit -fdmk -L100 " TEST_IMAGE QUIET);
 	clean_up();
 }
 

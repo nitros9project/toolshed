@@ -21,8 +21,11 @@ static char const *const helpMessage[] = {
 	"     -bsX = bytes per sector (default = 256)\n",
 	"     -cX  = cluster size\n",
 	"     -e   = format entire disk (make full sized image)\n",
-	"     -fX  = image format: raw, jvc, vdk, dmk or sdf\n",
+	"     -fX  = image format: raw, jvc, vdk, dmk, sdf or hfe\n",
 	"            (default from the disk's extension, otherwise raw)\n",
+	"     -LX  = bytes in each track of a DMK image, header included:\n",
+	"            6378 (the default) to 10560, or hfe for the 6400 bytes\n",
+	"            an HFE image has, so the two convert without change\n",
 	"     -k   = make OS-9/68K LSN0\n",
 	"     -nX  = disk name\n",
 	"     -q   = quiet; do not report format summary\n",
@@ -99,6 +102,7 @@ int os9format(int argc, char **argv)
 	int isDragon = 0;	/* format disk as Dragon, with reserved boot sectors at begining */
 	int isHDD = 0;		/* Is this image for a hard drive */
 	diskimage_format format = DISKIMAGE_UNKNOWN;
+	u_int track_length = DISKIMAGE_TRACK_LENGTH_DEFAULT;
 
 	/* if no arguments, show help and return */
 	if (argv[1] == NULL)
@@ -308,6 +312,19 @@ int os9format(int argc, char **argv)
 					}
 					break;
 
+				case 'L':	/* DMK track length */
+					if (_diskimage_track_length_named(p + 1, &track_length) != 0)
+					{
+						fprintf(stderr,
+							"%s: -L wants hfe or a track length of %d to %d bytes\n",
+							argv[0], DISKIMAGE_DMK_TRACK_LENGTH_MIN,
+							DISKIMAGE_DMK_TRACK_LENGTH_MAX);
+						return (EOS_IA);
+					}
+					while (*(p + 1) != '\0')
+						p++;
+					break;
+
 				case 'l':	/* logical sectors */
 					logicalSectors = atoi(p + 1);
 					while (*(p + 1) != '\0')
@@ -374,6 +391,8 @@ int os9format(int argc, char **argv)
 		}
 	}
 
+	_diskimage_set_track_length(track_length);
+
 	/* walk command line for pathnames */
 	for (i = 1; i < argc; i++)
 	{
@@ -394,12 +413,21 @@ int os9format(int argc, char **argv)
 			{
 				disk_format = DISKIMAGE_RAW;
 			}
+			if (!_diskimage_track_length_fits(disk_format, track_length))
+			{
+				fprintf(stderr,
+					"%s: -L sets the track length of a DMK image, and '%s' is not one\n",
+					argv[0], argv[i]);
 
-			/* Only DMK, SDF and JVC record a track's first sector number.  The
+				return (EOS_IA);
+			}
+
+			/* Only DMK, HFE, SDF and JVC record a track's first sector number.  The
 			 * others number their sectors themselves, so a number they cannot
 			 * hold is dropped rather than refused. */
 			{
 				int records_number = disk_format == DISKIMAGE_DMK ||
+						     disk_format == DISKIMAGE_HFE ||
 						     disk_format == DISKIMAGE_SDF ||
 						     disk_format == DISKIMAGE_JVC;
 				int defaultFirstSector =

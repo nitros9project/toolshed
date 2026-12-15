@@ -610,16 +610,12 @@ void TSSetCopiedMetadata(char *dstfile, coco_file_stat *fdesc)
 
 	/* --- Intercept for Reproducible Builds --- */
 	{
-		char *sde_env = getenv("SOURCE_DATE_EPOCH");
-		if (sde_env != NULL)
+		time_t sde_val;
+
+		if (SourceDateEpoch(&sde_val))
 		{
-			char *endptr;
-			time_t sde_val = (time_t)strtoll(sde_env, &endptr, 10);
-			if (*endptr == '\0' && sde_val >= 0)
-			{
-				fdesc->create_time = sde_val;
-				fdesc->last_modified_time = sde_val;
-			}
+			fdesc->create_time = sde_val;
+			fdesc->last_modified_time = sde_val;
 		}
 	}
 

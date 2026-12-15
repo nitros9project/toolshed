@@ -154,6 +154,7 @@ error_code _flex_dskinit(const char *pathname, diskimage_format format, u_int tr
 
 	case DISKIMAGE_DMK:
 	case DISKIMAGE_SDF:
+	case DISKIMAGE_HFE:
 		path.track0_side0 = FLEX_SD_SECTORS;
 		ec = _diskimage_create_ex(pathname, format, sides, tracks, FLEX_SECTOR_SIZE, per_side, FLEX_SD_SECTORS, 1, one_based, 0,
 					  DISKIMAGE_CREATE_FM_TRACK0 | DISKIMAGE_CREATE_SPAN_SIDES |

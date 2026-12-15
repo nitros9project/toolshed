@@ -632,6 +632,8 @@ static void test_all_formats(void)
 	round_trip(TEST_DMK, DISKIMAGE_DMK, 35, 1, 0);
 	round_trip(TEST_DMK, DISKIMAGE_DMK, 40, 2, 1);
 	round_trip("flex_test.sdf", DISKIMAGE_SDF, 40, 1, 1);
+	round_trip("flex_test.hfe", DISKIMAGE_HFE, 35, 1, 0);
+	round_trip("flex_test.hfe", DISKIMAGE_HFE, 40, 2, 1);
 }
 
 /* A file is written to the start of the free chain, its sectors numbered

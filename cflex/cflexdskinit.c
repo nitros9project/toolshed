@@ -21,9 +21,12 @@ static char const *const helpMessage[] = {
 	"     -p       = pad track 0 of a raw image to as many sectors as the others\n",
 	"     -n<name> = volume name, as a filename: up to 8 characters, and an extension\n",
 	"     -v<num>  = volume number (default 1)\n",
-	"     -f<name> = image format: raw, jvc, vdk, dmk or sdf\n",
+	"     -f<name> = image format: raw, jvc, vdk, dmk, sdf or hfe\n",
 	"                (default from the disk's extension, otherwise raw)\n",
-	"     A DMK or SDF image records track 0 as single density.  Other\n",
+	"     -L<len>  = bytes in each track of a DMK image, header included:\n",
+	"                6378 (the default) to 10560, or hfe for the 6400 bytes\n",
+	"                an HFE image has, so the two convert without change\n",
+	"     A DMK, HFE or SDF image records track 0 as single density.  Other\n",
 	"     images can't, and JVC and VDK images are always padded.\n",
 	NULL
 };
@@ -56,6 +59,7 @@ int cflexdskinit(int argc, char **argv)
 	int tracks = 35, sides = 1, double_density = 0, padded = 0;
 	long volume_number = 1;
 	diskimage_format format = DISKIMAGE_UNKNOWN;
+	u_int track_length = DISKIMAGE_TRACK_LENGTH_DEFAULT;
 
 	/* 1. Walk command line for options. */
 
@@ -104,6 +108,19 @@ int cflexdskinit(int argc, char **argv)
 					break;
 				}
 
+				case 'L':
+				{
+					char *length = option_value(&p);
+
+					if (_diskimage_track_length_named(length, &track_length) != 0)
+					{
+						fprintf(stderr, "%s: -L wants hfe or a track length of %d to %d bytes\n",
+							argv[0], DISKIMAGE_DMK_TRACK_LENGTH_MIN, DISKIMAGE_DMK_TRACK_LENGTH_MAX);
+						return (CFLEX_USAGE_ERROR);
+					}
+					break;
+				}
+
 				case '?':
 				case 'h':
 					show_help(helpMessage);
@@ -130,16 +147,26 @@ int cflexdskinit(int argc, char **argv)
 
 	/* 2. Walk command line for pathnames. */
 
+	_diskimage_set_track_length(track_length);
+
 	p = NULL;
 	for (i = 1; i < argc; i++)
 	{
+		diskimage_format disk_format;
+
 		if (argv[i][0] == '-')
 		{
 			continue;
 		}
 
 		p = argv[i];
-		ec = _flex_dskinit(p, format == DISKIMAGE_UNKNOWN ? format_from_extension(p) : format,
+		disk_format = format == DISKIMAGE_UNKNOWN ? format_from_extension(p) : format;
+		if (!_diskimage_track_length_fits(disk_format, track_length))
+		{
+			fprintf(stderr, "%s: -L sets the track length of a DMK image, and '%s' is not one\n", argv[0], p);
+			return (CFLEX_USAGE_ERROR);
+		}
+		ec = _flex_dskinit(p, disk_format,
 				   (u_int) tracks, (u_int) sides, double_density, padded, volume_name,
 				   (u_int) volume_number);
 		if (ec == EOS_BPNAM)
