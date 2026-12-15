@@ -3850,6 +3850,14 @@ void test_os9_dcheck_boot_tracks()
 	ASSERT("on both sides", strstr(output, "Sectors 1224 ($0004C8) to 1239 ($0004D7) hold a Disk BASIC boot track\n") != NULL);
 	ASSERT("none are counted", strstr(output, "\n0 clusters in allocation map but not in file structure\n") != NULL);
 
+	/* With eight sector clusters, LSN 612 is in the middle of cluster 76,
+	   whose first sectors, 608-611, went with the track too. */
+	dcheck_boot("-l2048 -c8", "", output, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("from the start of its cluster", strstr(output, "Sectors 608 ($000260) to 631 ($000277) hold a Disk BASIC boot track\n") != NULL);
+	ASSERT("its sectors aren't listed", strstr(output, "Logical sector") == NULL);
+	ASSERT("none are counted", strstr(output, "\n0 clusters in allocation map but not in file structure\n") != NULL);
+
 	/* Without its signature it is listed as before. */
 	write_boot_track("", 18 * 256);
 	dcheck_boot("", "", output, &status);

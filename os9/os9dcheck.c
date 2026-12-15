@@ -402,7 +402,9 @@ static void ClaimBootAreas(os9_path_id os9_path, unsigned char *secondaryBitmap,
 			continue;
 		}
 
-		/* The rest of the last cluster went with the track. */
+		/* The rest of the first and last clusters went with the track:
+		   it needn't start on a cluster boundary. */
+		start = start / cluster_size * cluster_size;
 		end = (end + cluster_size - 1) / cluster_size * cluster_size;
 		if (end > dd_tot)
 		{
