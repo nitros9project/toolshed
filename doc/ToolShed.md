@@ -504,6 +504,8 @@ The dcheck command verifies the integrity of an RBF disk image's structure by ru
 
 With -p, each questionable sector is listed with the pathlist of every file or directory that uses it, as `Sector $00000D in path: disk.dsk,./FILE`. File descriptors and sector numbers past the end of the disk, and sectors the image is too short to hold, are counted as bad file descriptor sectors.
 
+A boot track, such as `os9 gen` writes, is allocated but belongs to no file. When one starts with `OS`, as the Disk BASIC `DOS` and DragonDOS `BOOT` commands require, dcheck names its sectors, as `Sectors 612 ($000264) to 629 ($000275) hold a Disk BASIC boot track`, instead of listing them as allocated but not in the file structure. It looks on track 34, where `os9 gen` puts a Disk BASIC boot track, and in LSN 2-17 for DragonDOS. LSN 2-17 of a disk laid out for DragonDOS, with its root directory at LSN 18, are named as kept for a boot track even before one is written.
+
 #### Examples
 
 Using dcheck to verify an RBF disk image:

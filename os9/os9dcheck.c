@@ -6,6 +6,7 @@
 #include <util.h>
 #include <cocotypes.h>
 #include <cocopath.h>
+#include <rbfutil.h>
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>
@@ -24,6 +25,8 @@ static void FreeQuestionableMemory();
 static void AddQuestionableCluster(int cluster);
 static void AddPathToBit(int lsn, char *path);
 static int do_dcheck(char **argv, char *p);
+static void ClaimBootAreas(os9_path_id os9_path, unsigned char *secondaryBitmap,
+			   u_int dd_tot, int cluster_size);
 static void PathlistsForQuestionableClusters(void);
 static void FreeQuestionableMemory(void);
 
@@ -273,6 +276,8 @@ static int do_dcheck(char **argv, char *p)
 		return ec;
 	}
 
+	ClaimBootAreas(os9_path, secondaryBitmap, dd_tot, cluster_size);
+
 	printf("Comparing primary and secondary allocation maps...\n");
 	CompareAllocationMap(os9_path->bitmap, secondaryBitmap,
 			     dd_tot, cluster_size);
@@ -327,6 +332,101 @@ static int do_dcheck(char **argv, char *p)
 	printf("%d files\n", gFileCount);
 
 	return (0);
+}
+
+
+/* A boot track that os9 gen wrote is allocated, but no file holds it, so it
+   would be listed as allocated but not in the file structure. It is on
+   track 34 for Disk BASIC's DOS command, where os9 gen puts it, or in LSN
+   2-17 for DragonDOS's BOOT command. Both commands want "OS" at its start;
+   an area without it is left to be reported, so lost clusters are not
+   hidden, except the DragonDOS area of a disk laid out for one. Only
+   allocated sectors no file holds are claimed. */
+static void ClaimBootAreas(os9_path_id os9_path, unsigned char *secondaryBitmap,
+			   u_int dd_tot, int cluster_size)
+{
+	struct personality coco = { 18 * 34 };
+	struct
+	{
+		int start;
+		int length;
+		const char *name;
+	} areas[2];
+	int count = 0, i;
+
+	if (os9_path->bps != 256)
+	{
+		return;
+	}
+
+	if (get_boottrack_lsn(*os9_path->lsn0, &coco, &areas[count].start, 0) == 0)
+	{
+		areas[count].length = 18;
+		areas[count].name = "Disk BASIC";
+		count++;
+	}
+	areas[count].start = 2;
+	areas[count].length = 16;
+	areas[count].name = "DragonDOS";
+	count++;
+
+	for (i = 0; i < count; i++)
+	{
+		u_int start = (u_int) areas[i].start;
+		u_int end = start + (u_int) areas[i].length;
+		u_int lsn, first = 0, last = 0, claimed = 0;
+		char signature[2];
+		u_int size = sizeof(signature);
+		int booted, reserved;
+
+		if (areas[i].start <= 0 || end > dd_tot)
+		{
+			continue;
+		}
+		if (!_os9_ckbit(os9_path->bitmap, start / cluster_size) ||
+		    _os9_ckbit(secondaryBitmap, start))
+		{
+			continue;
+		}
+		booted = _os9_seek(os9_path, start * 256, SEEK_SET) == 0 &&
+			 _os9_read(os9_path, signature, &size) == 0 &&
+			 size == sizeof(signature) &&
+			 signature[0] == 'O' && signature[1] == 'S';
+		/* A disk laid out for DragonDOS keeps LSN 2-17 for its boot
+		   track, with the root directory after it, before one is
+		   written there. */
+		reserved = !booted && start == 2 &&
+			   int3(os9_path->lsn0->dd_dir) == end;
+		if (!booted && !reserved)
+		{
+			continue;
+		}
+
+		/* The rest of the last cluster went with the track. */
+		end = (end + cluster_size - 1) / cluster_size * cluster_size;
+		if (end > dd_tot)
+		{
+			end = dd_tot;
+		}
+		for (lsn = start; lsn < end; lsn++)
+		{
+			if (_os9_ckbit(os9_path->bitmap, lsn / cluster_size) &&
+			    !_os9_ckbit(secondaryBitmap, lsn))
+			{
+				_os9_allbit(secondaryBitmap, lsn, 1);
+				if (claimed == 0)
+				{
+					first = lsn;
+				}
+				last = lsn;
+				claimed++;
+			}
+		}
+
+		printf("Sectors %u ($%6.6X) to %u ($%6.6X) %s a %s boot track\n",
+		       first, first, last, last,
+		       booted ? "hold" : "are kept for", areas[i].name);
+	}
 }
 
 
