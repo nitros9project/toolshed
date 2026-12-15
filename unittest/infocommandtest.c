@@ -220,7 +220,35 @@ static void test_not_a_disk_image(void)
 	ASSERT_NEQUALS(0, run_info("info_file.txt"));
 	remove("info_file.txt");
 
-	ASSERT_STRING_EQUALS("info_file.txt is not a DMK, SDF, JVC, VDK, nor raw disk image.\n", output);
+	ASSERT_STRING_EQUALS("info_file.txt is not a DMK, SDF, JVC, VDK, HFE version 1, nor raw disk image.\n", output);
+}
+
+/* HFE version 2 (revision 1) and version 3 files are recognised but can't be read. */
+static void check_hfe_version(const char *signature, u_char revision)
+{
+	u_char header[512];
+	FILE *fp = fopen("info_hfe.hfe", "wb");
+	size_t written;
+
+	memset(header, 0xFF, sizeof(header));
+	memcpy(header, signature, 8);
+	header[8] = revision;
+	header[9] = 40;
+	header[10] = 1;
+	written = fwrite(header, 1, sizeof(header), fp);
+	fclose(fp);
+	ASSERT_EQUALS(sizeof(header), written);
+
+	ASSERT_NEQUALS(0, run_info("info_hfe.hfe"));
+	remove("info_hfe.hfe");
+
+	ASSERT_STRING_EQUALS("info_hfe.hfe is not a DMK, SDF, JVC, VDK, HFE version 1, nor raw disk image.\n", output);
+}
+
+static void test_hfe_other_versions(void)
+{
+	check_hfe_version("HXCPICFE", 1);
+	check_hfe_version("HXCHFEV3", 0);
 }
 
 static void check_created(diskimage_format format, const char *name, u_int sides, const char *tracks)
@@ -590,6 +618,7 @@ int main(void)
 		printf("Testing %s info\n", tool);
 		RUN(test_dmk_report);
 		RUN(test_not_a_disk_image);
+		RUN(test_hfe_other_versions);
 		RUN(test_each_format);
 		RUN(test_short_track0);
 		RUN(test_track_layouts);

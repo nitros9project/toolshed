@@ -2028,7 +2028,7 @@ The filesystems add together, so 3 is OS-9 and Disk BASIC. -s takes one file, an
 
 With -p or -u, info changes the write protect flag instead of reporting the layout. Raw and JVC images have no such flag. os9, decb, dgndos and cflex can read a write protected image, but cannot change it.
 
-    file.txt is not a DMK, SDF, JVC, VDK, nor raw disk image.
+    file.txt is not a DMK, SDF, JVC, VDK, HFE version 1, nor raw disk image.
 
 #### Notes
 
