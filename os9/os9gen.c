@@ -527,7 +527,7 @@ error_code get_boottrack_lsn(lsn0_sect LSN0, struct personality *hwtype, int *st
 				if (int2(pd_sct) < 18)
 				{
 					QPRINTF(verbose, "\n");
-					fprintf(stderr,
+					QFPRINTF(verbose,
 						"Error: minimum sectors per track of 18 required for Disk Basic, found %d\n",
 						int2(pd_sct));
 					return (1);
@@ -536,7 +536,7 @@ error_code get_boottrack_lsn(lsn0_sect LSN0, struct personality *hwtype, int *st
 				if (int2(pd_cyl) < 35)
 				{
 					QPRINTF(verbose, "\n");
-					fprintf(stderr,
+					QFPRINTF(verbose,
 						"Error: minimum number of tracks required for Disk Basic is 35, found %d\n",
 						int2(pd_cyl));
 					return (1);

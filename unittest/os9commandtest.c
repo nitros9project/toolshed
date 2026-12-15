@@ -3784,6 +3784,102 @@ void test_os9_deldir_asks()
 	remove(OS9_DELDIR_IMAGE);
 }
 
+#define BOOT_IMAGE	"test_dcheck_boot.dsk"
+#define BOOT_TRACK	"test_dcheck_boot_track.bin"
+#define BOOT_OUTPUT_MAX	8192
+
+/* Write a boot track of size bytes, starting with signature. */
+static void write_boot_track(const char *signature, size_t size)
+{
+	FILE *fp = fopen(BOOT_TRACK, "wb");
+	size_t i;
+
+	ASSERT("make the boot track", fp != NULL);
+	fputs(signature, fp);
+	for (i = strlen(signature); i < size; i++)
+	{
+		fputc((int) (i & 0xFF), fp);
+	}
+	fclose(fp);
+}
+
+/* Format with arguments, write the boot track with gen_arguments (none if
+   NULL), and run dcheck into output. */
+static void dcheck_boot(const char *arguments, const char *gen_arguments, char *output, int *status)
+{
+	char command[256];
+	int written;
+
+	*status = -1;
+	output[0] = '\0';
+	remove(BOOT_IMAGE);
+	written = snprintf(command, sizeof(command), "../os9/os9 format -q -e %s " BOOT_IMAGE " > /dev/null 2>&1", arguments);
+	ASSERT("the format command fits", written > 0 && (size_t) written < sizeof(command));
+	ASSERT_EC(0, system(command));
+	if (gen_arguments != NULL)
+	{
+		written = snprintf(command, sizeof(command), "../os9/os9 gen %s -t=" BOOT_TRACK " " BOOT_IMAGE " > /dev/null 2>&1", gen_arguments);
+		ASSERT("the gen command fits", written > 0 && (size_t) written < sizeof(command));
+		ASSERT_EC(0, system(command));
+	}
+	*status = run_command_timed("../os9/os9 dcheck " BOOT_IMAGE, 20, output, BOOT_OUTPUT_MAX);
+}
+
+/* A boot track os9 gen writes is allocated, but no file holds it. dcheck
+   says where it is rather than listing its sectors as allocated but not in
+   the file structure (SourceForge bug 48). One without the "OS" that the DOS
+   and BOOT commands look for is still listed, so lost clusters there are not
+   hidden. */
+void test_os9_dcheck_boot_tracks()
+{
+	static char output[BOOT_OUTPUT_MAX];
+	int status;
+
+	/* Track 34 of a single sided disk; 4002 bytes is 16 sectors. */
+	write_boot_track("OS", 4002);
+	dcheck_boot("", "", output, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("the track is named", strstr(output, "Sectors 612 ($000264) to 627 ($000273) hold a Disk BASIC boot track\n") != NULL);
+	ASSERT("its sectors aren't listed", strstr(output, "Logical sector") == NULL);
+	ASSERT("none are counted", strstr(output, "\n0 clusters in allocation map but not in file structure\n") != NULL);
+
+	/* Double sided, where track 34 starts at LSN 1224, and two sector
+	   clusters. */
+	dcheck_boot("-t40 -ds -c2", "", output, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("on both sides", strstr(output, "Sectors 1224 ($0004C8) to 1239 ($0004D7) hold a Disk BASIC boot track\n") != NULL);
+	ASSERT("none are counted", strstr(output, "\n0 clusters in allocation map but not in file structure\n") != NULL);
+
+	/* Without its signature it is listed as before. */
+	write_boot_track("", 18 * 256);
+	dcheck_boot("", "", output, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("no track is named", strstr(output, "boot track") == NULL);
+	ASSERT("its sectors are listed", strstr(output, "Logical sector 612 ($000264) of cluster 612 ($000264) in allocation map but not in file structure\n") != NULL);
+	ASSERT("and counted", strstr(output, "\n18 clusters in allocation map but not in file structure\n") != NULL);
+
+	/* No boot track, nothing to say. */
+	dcheck_boot("", NULL, output, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("no track is named", strstr(output, "boot track") == NULL);
+	ASSERT("none are counted", strstr(output, "\n0 clusters in allocation map but not in file structure\n") != NULL);
+
+	/* A DragonDOS disk keeps LSN 2-17 for its boot track. */
+	dcheck_boot("-t40 -ds -dd -dr", NULL, output, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("the area is named", strstr(output, "Sectors 2 ($000002) to 17 ($000011) are kept for a DragonDOS boot track\n") != NULL);
+	ASSERT("none are counted", strstr(output, "\n0 clusters in allocation map but not in file structure\n") != NULL);
+
+	write_boot_track("OS", 16 * 256);
+	dcheck_boot("-t40 -ds -dd -dr", "-d", output, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("the track is named", strstr(output, "Sectors 2 ($000002) to 17 ($000011) hold a DragonDOS boot track\n") != NULL);
+	ASSERT("none are counted", strstr(output, "\n0 clusters in allocation map but not in file structure\n") != NULL);
+
+	remove(BOOT_IMAGE);
+	remove(BOOT_TRACK);
+}
+
 #define OS9_SDE_IMAGE "test_os9_sde.dsk"
 #define OS9_SDE_NATIVE "test_os9_sde.txt"
 
@@ -3910,6 +4006,7 @@ int main()
 	RUN(test_os9_dcheck_errors);
 	RUN(test_os9_rename_command);
 	RUN(test_os9_deldir_asks);
+	RUN(test_os9_dcheck_boot_tracks);
 	RUN(test_os9_copy_source_date_epoch);
 	return TEST_REPORT();
 }
