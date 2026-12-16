@@ -313,10 +313,12 @@ static int do_os9gen(char **argv, char *device, char *bootfile,
         size = boottrack_len;
         _coco_write(opath, boottrack, &size);
 
+        /* Allocate every cluster the track touches. It needn't start on a
+           cluster boundary, so round its start down and its end up. */
         sectors = (size + sectorSize - 1) / sectorSize;
         _os9_allbit(opath->path.os9->bitmap,
-                    (startlsn + clusterSize - 1) / clusterSize,
-                    (sectors + clusterSize - 1) / clusterSize);
+                    startlsn / clusterSize,
+                    (startlsn % clusterSize + sectors + clusterSize - 1) / clusterSize);
 
         printf("Kernel trackfile written! LSN: %d, size: %d\n", startlsn, size);
         _coco_close(opath);

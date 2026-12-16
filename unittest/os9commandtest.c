@@ -1148,6 +1148,59 @@ void test_os9_gen_create_error()
 	remove("test_gen_bad_boot.bin");
 }
 
+/* With 8 sector clusters, the kernel track at LSN 612 starts in the middle
+   of cluster 76. gen used to round its first cluster up to 77, leaving LSN
+   612-615 free, so a file copied in afterwards overwrote them. */
+void test_os9_gen_track_mid_cluster()
+{
+	const char *image = "test_gen_cluster.dsk";
+	static u_char track[16 * 256], copy[16 * 256], sector[256];
+	FILE *fp;
+	size_t got, written;
+	int i;
+
+	remove(image);
+	ASSERT_EC(0, system("../os9/os9 format -q -l2048 -c8 test_gen_cluster.dsk > /dev/null 2>&1"));
+	write_filled("test_gen_cluster_track.bin", 0x4F, sizeof(track));
+	ASSERT_EC(0, system("../os9/os9 gen -t=test_gen_cluster_track.bin test_gen_cluster.dsk > /dev/null 2>&1"));
+
+	/* Clusters 76 to 78, LSN 608-631, hold the track. */
+	fp = fopen(image, "rb");
+	ASSERT("open the image", fp != NULL);
+	fseek(fp, 256L, SEEK_SET);
+	got = fread(sector, 1, sizeof(sector), fp);
+	fclose(fp);
+	ASSERT_EQUALS(sizeof(sector), got);
+	for (i = 76; i <= 78; i++)
+	{
+		ASSERT("the cluster is allocated", (sector[i / 8] & (0x80 >> (i % 8))) != 0);
+	}
+
+	/* A file big enough to reach the track's clusters goes around them. */
+	fp = fopen("test_gen_cluster_big.bin", "wb");
+	ASSERT("make the file", fp != NULL);
+	for (i = 0; i < 700; i++)
+	{
+		written = fwrite(sector, 1, sizeof(sector), fp);
+		ASSERT_EQUALS(sizeof(sector), written);
+	}
+	fclose(fp);
+	ASSERT_EC(0, system("../os9/os9 copy test_gen_cluster_big.bin test_gen_cluster.dsk,BIG > /dev/null 2>&1"));
+
+	memset(track, 0x4F, sizeof(track));
+	fp = fopen(image, "rb");
+	ASSERT("open the image", fp != NULL);
+	fseek(fp, 612 * 256L, SEEK_SET);
+	got = fread(copy, 1, sizeof(copy), fp);
+	fclose(fp);
+	ASSERT_EQUALS(sizeof(copy), got);
+	ASSERT_MEM_EQUALS(track, copy, sizeof(track));
+
+	remove(image);
+	remove("test_gen_cluster_track.bin");
+	remove("test_gen_cluster_big.bin");
+}
+
 #define REAL_OS9 "\"../../../unittest/testdata/os9 files mame.dmk\""
 #define REAL_OS9_OUTPUT "test_real_os9.txt"
 
@@ -3797,6 +3850,14 @@ void test_os9_dcheck_boot_tracks()
 	ASSERT("on both sides", strstr(output, "Sectors 1224 ($0004C8) to 1239 ($0004D7) hold a Disk BASIC boot track\n") != NULL);
 	ASSERT("none are counted", strstr(output, "\n0 clusters in allocation map but not in file structure\n") != NULL);
 
+	/* With eight sector clusters, LSN 612 is in the middle of cluster 76,
+	   whose first sectors, 608-611, went with the track too. */
+	dcheck_boot("-l2048 -c8", "", output, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("from the start of its cluster", strstr(output, "Sectors 608 ($000260) to 631 ($000277) hold a Disk BASIC boot track\n") != NULL);
+	ASSERT("its sectors aren't listed", strstr(output, "Logical sector") == NULL);
+	ASSERT("none are counted", strstr(output, "\n0 clusters in allocation map but not in file structure\n") != NULL);
+
 	/* Without its signature it is listed as before. */
 	write_boot_track("", 18 * 256);
 	dcheck_boot("", "", output, &status);
@@ -3907,6 +3968,7 @@ int main()
 	RUN(test_os9_gen_on_full_format);
 	RUN(test_os9_gen_dragon_track_size);
 	RUN(test_os9_gen_create_error);
+	RUN(test_os9_gen_track_mid_cluster);
 	RUN(test_os9_free_of_real_disk);
 	RUN(test_os9_dir_extended_of_real_disk);
 	RUN(test_os9_dir_extended_missing_fd);
