@@ -325,15 +325,11 @@ error_code TSRBFAttrGet(char *p, char *attr, char *strattr)
 	os9_path_id path;
 
 	/* open a path to the device */
-	ec = _os9_open(&path, p, FAM_READ);
+	ec = _os9_open(&path, p, FAM_READ | FAM_ATTRIBUTES);
 
 	if (ec != 0)
 	{
-		ec = _os9_open(&path, p, FAM_READ | FAM_DIR);
-		if (ec != 0)
-		{
-			return (ec);
-		}
+		return (ec);
 	}
 
 	{
@@ -364,15 +360,11 @@ error_code TSRBFAttrSet(char *file, int attrSetMask, int attrResetMask,
 	os9_path_id path;
 
 	/* open a path to the device */
-	ec = _os9_open(&path, file, FAM_WRITE);
+	ec = _os9_open(&path, file, FAM_WRITE | FAM_ATTRIBUTES);
 
 	if (ec != 0)
 	{
-		ec = _os9_open(&path, file, FAM_WRITE | FAM_DIR);
-		if (ec != 0)
-		{
-			return (ec);
-		}
+		return (ec);
 	}
 
 	{
