@@ -1860,6 +1860,7 @@ static void test_coco_file_operations(void)
 	const char *native = "flex_native.bin";
 	const char *copied = "flex_copied.bin";
 	int attributes, count = 0;
+	u_int file_size;
 	long size;
 
 	fresh_disk(TEST_DMK, DISKIMAGE_DMK, 40, 1, 1);
@@ -1883,6 +1884,13 @@ static void test_coco_file_operations(void)
 	ASSERT_EC(0, _coco_gs_attr(path, &attributes));
 	ASSERT("the disk is a directory", (attributes & FAP_DIR) != 0);
 	_coco_close(path);
+
+	/* A name that is neither a file nor a directory is not found, though
+	   FLEX refuses any name opened as a directory. */
+	ASSERT_EC(0, _coco_gs_fd_pathlist(TEST_DMK ",", &stat));
+	ASSERT("the disk is a directory", (stat.attributes & FAP_DIR) != 0);
+	ASSERT_EC(EOS_PNNF, _coco_gs_fd_pathlist(TEST_DMK ",NONE.BIN", &stat));
+	ASSERT_EC(EOS_PNNF, _coco_gs_size_pathlist(TEST_DMK ",NONE.BIN", &file_size));
 
 	ASSERT_EC(0, _coco_open(&path, TEST_DMK ",COPY.BIN", RW));
 	ASSERT_EC(0, _coco_ss_attr(path, FAP_READ));
