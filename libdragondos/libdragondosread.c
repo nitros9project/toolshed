@@ -6,7 +6,8 @@
 #include "libdragondosint.h"
 
 
-error_code _dragondos_read(dragondos_path_id path, void *buffer, u_int *size)
+/* Read, going by what the path has of the directory. */
+static error_code read_data(dragondos_path_id path, void *buffer, u_int *size)
 {
 	u_char *out = buffer;
 	u_int wanted = *size;
@@ -61,17 +62,34 @@ error_code _dragondos_read(dragondos_path_id path, void *buffer, u_int *size)
 	return 0;
 }
 
+error_code _dragondos_read(dragondos_path_id path, void *buffer, u_int *size)
+{
+	error_code ec = _dd_refresh(path);
+
+	if (ec != 0)
+	{
+		*size = 0;
+		return ec;
+	}
+	return read_data(path, buffer, size);
+}
+
 error_code _dragondos_readln(dragondos_path_id path, void *buffer, u_int *size)
 {
+	error_code refresh_ec = _dd_refresh(path);
 	u_char *out = buffer;
 	u_int wanted = *size;
 	u_int done = 0;
 
 	*size = 0;
+	if (refresh_ec != 0)
+	{
+		return refresh_ec;
+	}
 	while (done < wanted)
 	{
 		u_int one = 1;
-		error_code ec = _dragondos_read(path, out + done, &one);
+		error_code ec = read_data(path, out + done, &one);
 
 		if (ec != 0)
 		{
@@ -91,6 +109,7 @@ error_code _dragondos_readln(dragondos_path_id path, void *buffer, u_int *size)
 error_code _dragondos_seek(dragondos_path_id path, long offset, int mode)
 {
 	long long position;
+	error_code ec;
 
 	if (path->israw)
 	{
@@ -106,6 +125,11 @@ error_code _dragondos_seek(dragondos_path_id path, long offset, int mode)
 		position = (long long)path->filepos + offset;
 		break;
 	case SEEK_END:
+		ec = _dd_refresh(path);
+		if (ec != 0)
+		{
+			return ec;
+		}
 		position = (long long)path->filesize + offset;
 		break;
 	default:
@@ -123,12 +147,15 @@ error_code _dragondos_seek(dragondos_path_id path, long offset, int mode)
 
 error_code _dragondos_gs_size(dragondos_path_id path, u_int *size)
 {
+	error_code ec;
+
 	if (path->israw)
 	{
 		return EOS_BMODE;
 	}
-	*size = path->filesize;
-	return 0;
+	ec = _dd_refresh(path);
+	*size = ec == 0 ? path->filesize : 0;
+	return ec;
 }
 
 error_code _dragondos_gs_pos(dragondos_path_id path, u_int *pos)
@@ -147,6 +174,16 @@ error_code _dragondos_gs_eof(dragondos_path_id path)
 	{
 		return EOS_BMODE;
 	}
+	/* Another path may have made the file longer. */
+	if (path->filepos >= path->filesize)
+	{
+		error_code ec = _dd_refresh(path);
+
+		if (ec != 0)
+		{
+			return ec;
+		}
+	}
 	return path->filepos >= path->filesize ? EOS_EOF : 0;
 }
 
@@ -160,7 +197,11 @@ error_code _dragondos_gs_fd(dragondos_path_id path, dragondos_file_stat *stat)
 		return EOS_BMODE;
 	}
 
-	ec = _dd_entry(path, path->entry_index, &entry);
+	ec = _dd_refresh(path);
+	if (ec == 0)
+	{
+		ec = _dd_entry(path, path->entry_index, &entry);
+	}
 	if (ec != 0)
 	{
 		return ec;

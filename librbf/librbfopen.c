@@ -396,6 +396,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 	{
 		free((*path)->bitmap);
 		free((*path)->saved_bitmap);
+		free((*path)->bitmap_fresh);
 		term_lsn0(*path);
 		_diskimage_close((*path)->disk);
 		term_pd(*path);
@@ -474,6 +475,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 
 		free((*path)->bitmap);
 		free((*path)->saved_bitmap);
+		free((*path)->bitmap_fresh);
 		term_lsn0(*path);
 
 		_diskimage_close((*path)->disk);
@@ -510,6 +512,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 
 			free((*path)->bitmap);
 			free((*path)->saved_bitmap);
+			free((*path)->bitmap_fresh);
 			term_lsn0(*path);
 
 			_diskimage_close((*path)->disk);
@@ -532,6 +535,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 
 			free((*path)->bitmap);
 			free((*path)->saved_bitmap);
+			free((*path)->bitmap_fresh);
 			term_lsn0(*path);
 
 			_diskimage_close((*path)->disk);
@@ -935,8 +939,9 @@ static int init_bitmap(os9_path_id path)
 
 	path->bitmap = (u_char *) malloc(bitmap_sectors * path->bps);
 	path->saved_bitmap = (u_char *) malloc(bitmap_sectors * path->bps);
+	path->bitmap_fresh = (u_char *) calloc(bitmap_sectors + 1, 1);
 
-	if (path->bitmap == NULL || path->saved_bitmap == NULL)
+	if (path->bitmap == NULL || path->saved_bitmap == NULL || path->bitmap_fresh == NULL)
 	{
 		return 1;
 	}
@@ -967,6 +972,7 @@ static error_code term_bitmap(os9_path_id path)
 
 	free(path->bitmap);
 	free(path->saved_bitmap);
+	free(path->bitmap_fresh);
 
 
 	return ec;

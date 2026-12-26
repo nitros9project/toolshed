@@ -275,6 +275,14 @@ error_code _diskimage_open(diskimage_id *disk, const char *pathname, int mode);
 /* Close an image. */
 error_code _diskimage_close(diskimage_id disk);
 
+/* A filesystem names the file a disk image was opened for, by where its
+   directory entry is, so that deleting the file can be told from renaming it
+   when another file is given the entry.  _diskimage_delete_file tells the other
+   opens of the same pathname in this program that have the file. */
+void _diskimage_set_file(diskimage_id disk, long long file);
+void _diskimage_delete_file(diskimage_id disk);
+int _diskimage_file_deleted(diskimage_id disk);
+
 /* Set or clear the write protect flag of a DMK, HFE, SDF or VDK image.  Raw and JVC
    images have no such flag, so for them the result is EOS_IA. */
 error_code _diskimage_set_write_protect(const char *pathname, int write_protect);

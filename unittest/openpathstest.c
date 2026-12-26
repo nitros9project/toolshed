@@ -270,6 +270,179 @@ void test_cut_by_another_path()
 	remove(IMAGE);
 }
 
+/* Two OS-9 files growing past the end of a sector of the bitmap, which has
+   several, while another path gives back space in the first. */
+void test_os9_large_bitmap()
+{
+	static const u_int one_based[2] = { 1, 1 };
+	coco_path_id paths[2], filler;
+	int cluster_size = 0;
+	u_int sectors, bytes, before = 0, after = 0;
+	int f, i;
+
+	/* Taking 32 sectors at a time keeps the files within 47 segments. */
+	remove(IMAGE);
+	ASSERT_EC(0, _os9_format_image(IMAGE, DISKIMAGE_RAW, 0, 255, 18, 18, 2, 256, &cluster_size, "Test", 32, 48, 1, 1,
+				       0, 0, 3, one_based, 0, &sectors, &bytes));
+	ASSERT("the bitmap has several sectors", sectors > 3 * 2048);
+	STEP(free_space(OS9, &before));
+
+	STEP(create(&filler, names[2]));
+	for (i = 0; i < 1900 * 256 / CHUNK; i++)
+	{
+		STEP(put(filler, i * CHUNK, 'C', CHUNK));
+	}
+	ASSERT_EC(0, _coco_close(filler));
+
+	STEP(create(&paths[0], names[0]));
+	STEP(create(&paths[1], names[1]));
+	for (i = 0; i < 100; i++)
+	{
+		if (i == 50)
+		{
+			ASSERT_EC(0, _coco_delete((char *) names[2]));
+		}
+		for (f = 0; f < 2; f++)
+		{
+			STEP(put(paths[f], i * CHUNK, 'A' + f, CHUNK));
+		}
+	}
+	for (f = 0; f < 2; f++)
+	{
+		static u_char data[CHUNK * 100];
+		u_int size = sizeof(data);
+		u_int wrong = 0;
+		size_t n;
+
+		ASSERT_EC(0, _coco_seek(paths[f], 0, SEEK_SET));
+		ASSERT_EC(0, _coco_read(paths[f], data, &size));
+		ASSERT_EQUALS(sizeof(data), size);
+		for (n = 0; n < sizeof(data); n++)
+		{
+			wrong += data[n] != 'A' + f;
+		}
+		ASSERT_EQUALS(0, wrong);
+		ASSERT_EC(0, _coco_close(paths[f]));
+		ASSERT_EC(0, _coco_delete((char *) names[f]));
+	}
+	STEP(free_space(OS9, &after));
+	ASSERT_EQUALS(before, after);
+	remove(IMAGE);
+}
+
+/* A path open only for reading sees what another writes to the file. */
+void test_reader_sees_file_grow()
+{
+	size_t t;
+
+	for (t = 0; t < TYPES; t++)
+	{
+		coco_path_id a, reader, writer;
+		static u_char data[CHUNK * 4];
+		u_int size, before, i;
+
+		STEP(make_disk(types[t], DISKIMAGE_RAW));
+		STEP(create(&a, names[0]));
+		STEP(put(a, 0, 'A', 1000));
+		ASSERT_EC(0, _coco_close(a));
+
+		ASSERT_EC(0, _coco_open(&reader, (char *) names[0], FAM_READ));
+		size = 10;
+		ASSERT_EC(0, _coco_read(reader, data, &size));
+		ASSERT_EC(0, _coco_gs_size(reader, &before));
+
+		ASSERT_EC(0, _coco_open(&writer, (char *) names[0], RW));
+		STEP(put(writer, 1000, 'A', CHUNK));
+		STEP(put(writer, 1000 + CHUNK, 'A', 952));
+		/* What is already in the reader's sector changes too. */
+		STEP(put(writer, 20, 'Z', 4));
+		ASSERT_EC(0, _coco_close(writer));
+
+		ASSERT_EC(0, _coco_gs_size(reader, &size));
+		ASSERT("the size has grown", size > before && size >= 4000);
+		ASSERT_EC(0, _coco_seek(reader, 10, SEEK_SET));
+		size = 3990;
+		ASSERT_EC(0, _coco_read(reader, data, &size));
+		ASSERT_EQUALS(3990, size);
+		for (i = 0; i < size; i++)
+		{
+			ASSERT_EQUALS(i >= 10 && i < 14 ? 'Z' : 'A', data[i]);
+		}
+		ASSERT_EC(0, _coco_close(reader));
+	}
+	remove(IMAGE);
+}
+
+/* A path to a file that has been deleted doesn't read or write the space, or
+   the directory entry, that another file has since been given.  OS-9's keeps
+   to the file descriptor's sector, whatever that now is. */
+void test_deleted_while_open()
+{
+	static const _path_type by_entry[] = { DECB, DRAGONDOS, FLEX };
+	size_t t;
+
+	for (t = 0; t < sizeof(by_entry) / sizeof(by_entry[0]); t++)
+	{
+		coco_path_id a, b, reader;
+		u_char data[16];
+		u_int size, before = 0, after = 0;
+		int i;
+
+		STEP(make_disk(by_entry[t], DISKIMAGE_RAW));
+		STEP(free_space(by_entry[t], &before));
+		STEP(create(&a, names[0]));
+		STEP(put(a, 0, 'A', CHUNK));
+		ASSERT_EC(0, _coco_open(&reader, (char *) names[0], FAM_READ));
+		ASSERT_EC(0, _coco_delete((char *) names[0]));
+
+		size = sizeof(data);
+		ASSERT_EC(EOS_PNNF, _coco_read(reader, data, &size));
+
+		STEP(create(&b, names[1]));
+		for (i = 0; i < CHUNKS; i++)
+		{
+			STEP(put(b, i * CHUNK, 'B', CHUNK));
+		}
+		/* Asked twice, as the first answer must not be forgotten. */
+		for (i = 0; i < 2; i++)
+		{
+			size = sizeof(data);
+			ASSERT_EC(EOS_PNNF, _coco_read(reader, data, &size));
+			size = sizeof(data);
+			ASSERT_EC(EOS_PNNF, _coco_write(a, data, &size));
+		}
+		ASSERT_EC(0, _coco_close(reader));
+		ASSERT_EC(0, _coco_close(a));
+		ASSERT_EC(0, _coco_close(b));
+
+		STEP(check(names[1], 'B', CHUNK * CHUNKS));
+		ASSERT_EC(0, _coco_delete((char *) names[1]));
+		STEP(free_space(by_entry[t], &after));
+		ASSERT_EQUALS(before, after);
+	}
+	remove(IMAGE);
+}
+
+/* A renamed file is still the same file. */
+void test_renamed_while_open()
+{
+	size_t t;
+
+	for (t = 0; t < TYPES; t++)
+	{
+		coco_path_id a;
+
+		STEP(make_disk(types[t], DISKIMAGE_RAW));
+		STEP(create(&a, names[0]));
+		STEP(put(a, 0, 'A', CHUNK));
+		ASSERT_EC(0, _coco_rename((char *) names[0], "C.DAT"));
+		STEP(put(a, CHUNK, 'A', CHUNK));
+		ASSERT_EC(0, _coco_close(a));
+		STEP(check(names[2], 'A', CHUNK * 2));
+	}
+	remove(IMAGE);
+}
+
 /* A path reads a sector as another left it, not as it was when last read. */
 void test_sector_changed_by_another_open()
 {
@@ -305,5 +478,9 @@ int main()
 	RUN(test_files_growing_in_turn);
 	RUN(test_delete_and_create_while_open);
 	RUN(test_cut_by_another_path);
+	RUN(test_os9_large_bitmap);
+	RUN(test_reader_sees_file_grow);
+	RUN(test_deleted_while_open);
+	RUN(test_renamed_while_open);
 	return TEST_REPORT();
 }

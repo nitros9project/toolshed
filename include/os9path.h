@@ -135,6 +135,7 @@ typedef struct _os9_path_id
 	lsn0_sect	*lsn0;		/* copy of LSN0 */
 	u_char		*bitmap;	/* bitmap */
 	u_char		*saved_bitmap;	/* bitmap as read, to tell if it changed */
+	u_char		*bitmap_fresh;	/* its sectors read since _os9_stale_bitmap */
 	error_code	bitmap_ec;	/* why the bitmap could not be read */
 	unsigned int	spc;		/* sectors per cluster */
 	unsigned int	bps;		/* bytes per sector */
@@ -166,6 +167,8 @@ error_code _os9_lsn_put(os9_path_id path, int lsn, u_int offset, const void *buf
 u_int _os9_lsn_read(os9_path_id path, int lsn, u_int offset, void *buffer, u_int size);
 u_int _os9_lsn_write(os9_path_id path, int lsn, u_int offset, const void *buffer, u_int size);
 error_code _os9_refresh_bitmap(os9_path_id path);
+void _os9_stale_bitmap(os9_path_id path);
+error_code _os9_refresh_cluster(os9_path_id path, u_int cluster);
 error_code _os9_flush_bitmap(os9_path_id path);
 error_code _os9_allbit(u_char *bitmap, int firstbit, int numbits);
 error_code _os9_delbit(u_char *bitmap, int firstbit, int numbits);

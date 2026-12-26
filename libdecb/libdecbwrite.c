@@ -15,18 +15,34 @@ static error_code extend_fat_chain(decb_path_id path, int current_size,
 error_code find_free_granule(decb_path_id path, int *granule, int next_to);
 
 
-/* Read the file's directory entry again, as another path to the file may have
- * changed it.
+/* Take in what other paths to the image have changed in the FAT and in the
+ * file's directory entry.  EOS_PNNF says the file has been deleted.
  */
 
-static error_code refresh_entry(decb_path_id path)
+error_code _decb_refresh(decb_path_id path)
 {
 	char buffer[256];
 	int offset = path->this_directory_entry_index * sizeof(decb_dir_entry);
-	error_code ec = _decb_gs_sector(path, 17, 3 + offset / 256, buffer);
+	error_code ec;
 
+	if (_diskimage_file_deleted(path->disk))
+	{
+		return EOS_PNNF;
+	}
+
+	ec = _decb_refresh_fat(path);
 	if (ec == 0)
 	{
+		ec = _decb_gs_sector(path, 17, 3 + offset / 256, buffer);
+	}
+	if (ec == 0)
+	{
+		u_char first = buffer[offset % 256];
+
+		if (first == 0 || first == 0xFF)
+		{
+			return EOS_PNNF;
+		}
 		memcpy(&path->dir_entry, buffer + offset % 256, sizeof(decb_dir_entry));
 	}
 
@@ -61,23 +77,6 @@ error_code _decb_write(decb_path_id path, void *buffer, u_int * size)
 	/* 3. Take in what other paths to the image have changed, and get the
 	 *    file's current size.
 	 */
-
-	if (path->fat_ec == 0)
-	{
-		ec = _decb_refresh_fat(path);
-
-		if (ec == 0)
-		{
-			ec = refresh_entry(path);
-		}
-
-		if (ec != 0)
-		{
-			*size = 0;
-
-			return ec;
-		}
-	}
 
 	ec = _decb_gs_size(path, &current_size);
 

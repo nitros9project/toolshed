@@ -123,6 +123,11 @@ static error_code transfer_in(flex_path_id path, u_char *buffer, u_int *size, in
 	{
 		return EOS_BMODE;
 	}
+	ec = _fx_refresh(path);
+	if (ec != 0)
+	{
+		return ec;
+	}
 	if (path->filepos >= file_size(path))
 	{
 		return EOS_EOF;
@@ -180,6 +185,7 @@ error_code _flex_readln(flex_path_id path, void *buffer, u_int *size)
 error_code _flex_seek(flex_path_id path, long offset, int mode)
 {
 	long base;
+	error_code ec;
 
 	switch (mode)
 	{
@@ -190,6 +196,11 @@ error_code _flex_seek(flex_path_id path, long offset, int mode)
 		base = (long)path->filepos;
 		break;
 	case SEEK_END:
+		ec = _fx_refresh(path);
+		if (ec != 0)
+		{
+			return ec;
+		}
 		base = (long)file_size(path);
 		break;
 	default:
@@ -206,8 +217,10 @@ error_code _flex_seek(flex_path_id path, long offset, int mode)
 
 error_code _flex_gs_size(flex_path_id path, u_int *size)
 {
-	*size = file_size(path);
-	return 0;
+	error_code ec = _fx_refresh(path);
+
+	*size = ec == 0 ? file_size(path) : 0;
+	return ec;
 }
 
 error_code _flex_gs_pos(flex_path_id path, u_int *pos)
@@ -218,14 +231,32 @@ error_code _flex_gs_pos(flex_path_id path, u_int *pos)
 
 error_code _flex_gs_eof(flex_path_id path)
 {
+	/* Another path may have made the file longer. */
+	if (path->filepos >= file_size(path))
+	{
+		error_code ec = _fx_refresh(path);
+
+		if (ec != 0)
+		{
+			return ec;
+		}
+	}
 	return path->filepos >= file_size(path) ? EOS_EOF : 0;
 }
 
 error_code _flex_gs_fd(flex_path_id path, flex_file_stat *stat)
 {
+	error_code ec;
+
 	if (path->israw)
 	{
 		return EOS_BMODE;
+	}
+
+	ec = _fx_refresh(path);
+	if (ec != 0)
+	{
+		return ec;
 	}
 
 	stat->attributes = path->entry.attributes;

@@ -70,6 +70,7 @@ error_code _dragondos_kill(const char *pathlist)
 
 	if (ec == 0)
 	{
+		_diskimage_delete_file(path->disk);
 		ec = _dragondos_close(path);
 	}
 	else

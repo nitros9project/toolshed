@@ -524,6 +524,8 @@ static error_code load_raw(diskimage_id disk, long long file_size)
 }
 
 
+static diskimage_id open_disks;
+
 error_code _diskimage_open(diskimage_id *disk, const char *pathname, int mode)
 {
 	u_char header[DI_HEADER_PROBE];
@@ -547,10 +549,17 @@ error_code _diskimage_open(diskimage_id *disk, const char *pathname, int mode)
 		return UnixToCoCoError(ENOMEM);
 	}
 	new_disk->mode = mode;
+	new_disk->pathname = strdup(pathname);
+	if (new_disk->pathname == NULL)
+	{
+		free(new_disk);
+		return UnixToCoCoError(ENOMEM);
+	}
 
 	ec = open_file(pathname, (mode & FAM_WRITE) ? "r+b" : "rb", &new_disk->fd, header, &file_size);
 	if (ec != 0)
 	{
+		free(new_disk->pathname);
 		free(new_disk);
 		return ec;
 	}
@@ -587,19 +596,61 @@ error_code _diskimage_open(diskimage_id *disk, const char *pathname, int mode)
 		return ec;
 	}
 
+	new_disk->next = open_disks;
+	open_disks = new_disk;
 	*disk = new_disk;
 
 	return 0;
 }
 
 
+void _diskimage_set_file(diskimage_id disk, long long file)
+{
+	disk->file = file;
+	disk->file_set = 1;
+	disk->file_deleted = 0;
+}
+
+
+void _diskimage_delete_file(diskimage_id disk)
+{
+	diskimage_id other;
+
+	for (other = open_disks; other != NULL; other = other->next)
+	{
+		if (other != disk && disk->file_set && other->file_set && other->file == disk->file &&
+		    strcmp(other->pathname, disk->pathname) == 0)
+		{
+			other->file_deleted = 1;
+		}
+	}
+}
+
+
+int _diskimage_file_deleted(diskimage_id disk)
+{
+	return disk->file_deleted;
+}
+
+
 error_code _diskimage_close(diskimage_id disk)
 {
 	error_code ec = 0;
+	diskimage_id *link;
 
 	if (disk == NULL)
 	{
 		return EOS_IA;
+	}
+
+	/* One that failed to open is not in the list. */
+	for (link = &open_disks; *link != NULL; link = &(*link)->next)
+	{
+		if (*link == disk)
+		{
+			*link = disk->next;
+			break;
+		}
 	}
 
 	if (fclose(disk->fd) != 0)
@@ -609,6 +660,7 @@ error_code _diskimage_close(diskimage_id disk)
 	di_hfe_free(disk);
 	free(disk->table);
 	free(disk->ids);
+	free(disk->pathname);
 	free(disk);
 
 	return ec;

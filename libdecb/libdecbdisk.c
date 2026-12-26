@@ -152,6 +152,14 @@ error_code _decb_flush_fat(decb_path_id path)
 }
 
 
+/* Say which file the path has, for _diskimage_delete_file. */
+void _decb_set_file(decb_path_id path)
+{
+	_diskimage_set_file(path->disk, ((long long) path->hdbdos_offset + path->disk_offset) * 256 +
+					path->this_directory_entry_index);
+}
+
+
 /* Write the FAT back if it changed, and close the image file. */
 error_code _decb_close_image(decb_path_id path)
 {

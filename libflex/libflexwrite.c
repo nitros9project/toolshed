@@ -33,18 +33,23 @@ error_code _fx_flush_buffer(flex_path_id path)
 }
 
 /* Take in what other paths to the image have changed since this one last
-   wrote.  They may have used the free chain, or have the same file. */
+   read or wrote.  They may have used the free chain, or have the same file.
+   EOS_PNNF says the file has been deleted. */
 error_code _fx_refresh(flex_path_id path)
 {
 	flex_dir_entry entry;
 	error_code ec;
 
-	if (path->israw || !(path->mode & FAM_WRITE))
+	if (path->israw)
 	{
 		return 0;
 	}
+	if (_diskimage_file_deleted(path->disk))
+	{
+		return EOS_PNNF;
+	}
 
-	if (!path->sir_dirty)
+	if (!path->sir_dirty && (path->mode & FAM_WRITE))
 	{
 		u_char sir[FLEX_SECTOR_SIZE];
 
@@ -67,6 +72,10 @@ error_code _fx_refresh(flex_path_id path)
 	{
 		return ec;
 	}
+	if (entry.filename[0] == FLEX_ENTRY_UNUSED || (entry.filename[0] & FLEX_ENTRY_DELETED))
+	{
+		return EOS_PNNF;
+	}
 	if (memcmp(&entry, &path->entry, sizeof(entry)) != 0)
 	{
 		path->entry = entry;
@@ -74,6 +83,7 @@ error_code _fx_refresh(flex_path_id path)
 	}
 	if (path->buffer_valid)
 	{
+		/* Kept with a bad CRC, as _fx_load_data does. */
 		ec = _fx_read_sector(path, path->buffer_track, path->buffer_sector, path->buffer);
 		path->buffer_valid = ec == 0 || ec == EOS_CRC;
 	}

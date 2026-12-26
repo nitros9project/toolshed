@@ -337,6 +337,7 @@ error_code _decb_create(decb_path_id * path, char *pathlist, int mode,
 	_decb_seekdir(*path, empty_entry, SEEK_SET);
 
 	(*path)->this_directory_entry_index = empty_entry;
+	_decb_set_file(*path);
 
 	ec = _decb_writedir(*path, &(*path)->dir_entry);
 
@@ -470,6 +471,8 @@ error_code _decb_open(decb_path_id * path, char *pathlist, int mode)
 
 				(*path)->this_directory_entry_index =
 					(*path)->directory_entry_index;
+
+				_decb_set_file(*path);
 
 				break;
 			}

@@ -61,6 +61,7 @@ error_code _fx_set_data_start(flex_path_id path);
 error_code _fx_flush_buffer(flex_path_id path);
 error_code _fx_refresh(flex_path_id path);
 error_code _fx_finish(flex_path_id path);
+void _fx_set_file(flex_path_id path);
 error_code _fx_truncate(flex_path_id path, u_int data_sectors);
 error_code _fx_extend(flex_path_id path, u_int data_sectors);
 error_code _fx_write_random_map(flex_path_id path);
