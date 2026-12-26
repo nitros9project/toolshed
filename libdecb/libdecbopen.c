@@ -340,6 +340,13 @@ error_code _decb_create(decb_path_id * path, char *pathlist, int mode,
 
 	ec = _decb_writedir(*path, &(*path)->dir_entry);
 
+	/* Other paths must not be given the new granule. */
+
+	if (ec == 0)
+	{
+		ec = _decb_flush_fat(*path);
+	}
+
 	if (ec != 0)
 	{
 		/* The new granule stays out of the FAT on disk, so nothing is lost. */

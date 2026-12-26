@@ -24,6 +24,7 @@ error_code _dd_load_geometry(dragondos_path_id path);
 error_code _dd_track_sector(dragondos_path_id path, u_int index, u_char **sector);
 void _dd_track_dirty(dragondos_path_id path, u_int index);
 error_code _dd_flush(dragondos_path_id path);
+error_code _dd_refresh(dragondos_path_id path);
 
 /* libdragondosdir.c */
 error_code _dd_parse_name(const char *name, u_char *filename_and_extension);

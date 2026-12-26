@@ -45,6 +45,7 @@ build/unix/unittest/libnativetest
 build/unix/unittest/librbftest
 build/unix/unittest/libsystest
 build/unix/unittest/libtoolshedtest
+build/unix/unittest/openpathstest
 build/unix/unittest/os9commandtest
 build/unix/unittest/test.dsk
 build/unix/unittest/test_alloc.dsk

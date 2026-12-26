@@ -1,0 +1,309 @@
+/*
+ * Tests of several paths open at once on one disk image, as cocofuse has when
+ * more than one file is in use.  Each path must see the space the others have
+ * taken, or files are given the same sectors.
+ */
+
+#include <string.h>
+
+#include "tinytest.h"
+#include <toolshed.h>
+#include "imagedamage.h"
+
+#define IMAGE "openpaths_test.dsk"
+#define RW (FAM_READ | FAM_WRITE)
+#define CHUNK 2048
+#define CHUNKS 8
+#define FILES 3
+
+/* An assertion that fails in a helper only returns from the helper. */
+#define STEP(call) \
+	{ \
+		call; \
+		if (tt_current_test_failed) \
+		{ \
+			return; \
+		} \
+	}
+
+static const char *const names[FILES] = { IMAGE ",A.DAT", IMAGE ",B.DAT", IMAGE ",C.DAT" };
+
+static const diskimage_format image_formats[] = { DISKIMAGE_RAW, DISKIMAGE_DMK, DISKIMAGE_HFE };
+#define IMAGE_FORMATS (sizeof(image_formats) / sizeof(image_formats[0]))
+
+static const _path_type types[] = { OS9, DECB, DRAGONDOS, FLEX };
+#define TYPES (sizeof(types) / sizeof(types[0]))
+
+static void make_disk(_path_type type, diskimage_format format)
+{
+	static const u_int one_based[2] = { 1, 1 };
+	int cluster_size = 0;
+	u_int sectors, bytes;
+
+	remove(IMAGE);
+	switch (type)
+	{
+	case OS9:
+		ASSERT_EC(0, _os9_format_image(IMAGE, format, 0, 40, 18, 18, 2, 256, &cluster_size, "Test", 8, 48, 1, 1,
+					       0, 0, 3, one_based, 0, &sectors, &bytes));
+		break;
+	case DECB:
+		ASSERT_EC(0, _decb_dskini_format(IMAGE, format, 35, NULL, 1, 256, 0));
+		break;
+	case DRAGONDOS:
+		ASSERT_EC(0, _dragondos_dskinit(IMAGE, format, 40, 1));
+		break;
+	default:
+		ASSERT_EC(0, _flex_dskinit(IMAGE, format, 40, 1, 1, 0, "TEST", 1));
+		break;
+	}
+}
+
+static void create(coco_path_id *path, const char *name)
+{
+	coco_file_stat stat;
+
+	memset(&stat, 0, sizeof(stat));
+	stat.perms = FAP_READ | FAP_WRITE;
+	ASSERT_EC(0, _coco_create(path, (char *) name, RW, &stat));
+}
+
+static void put(coco_path_id path, u_int position, int value, u_int count)
+{
+	static u_char data[CHUNK];
+	u_int size = count;
+
+	memset(data, value, count);
+	ASSERT_EC(0, _coco_seek(path, position, SEEK_SET));
+	ASSERT_EC(0, _coco_write(path, data, &size));
+	ASSERT_EQUALS(count, size);
+}
+
+/* The file starts with count bytes of value. */
+static void check(const char *name, int value, u_int count)
+{
+	static u_char data[CHUNK * CHUNKS * 2];
+	coco_path_id path = NULL;
+	u_int size = count, i;
+
+	memset(data, ~value, sizeof(data));
+	ASSERT_EC(0, _coco_open(&path, (char *) name, FAM_READ));
+	ASSERT_EC(0, _coco_read(path, data, &size));
+	ASSERT_EQUALS(count, size);
+	for (i = 0; i < count && data[i] == value; i++)
+	{
+	}
+	ASSERT_EQUALS(count, i);
+	ASSERT_EC(0, _coco_close(path));
+}
+
+static void free_space(_path_type type, u_int *free_units)
+{
+	coco_path_id path = NULL;
+	u_int space = 0, i;
+
+	ASSERT_EC(0, _coco_open(&path, type == OS9 ? IMAGE ",@" : IMAGE ",", FAM_READ));
+	switch (type)
+	{
+	case OS9:
+		for (i = 0; i < _os9_total_clusters(path->path.os9); i++)
+		{
+			space += !_os9_ckbit(path->path.os9->bitmap, i);
+		}
+		break;
+	case DECB:
+		for (i = 0; i < 68; i++)
+		{
+			space += path->path.decb->FAT[i] == 0xFF;
+		}
+		break;
+	case DRAGONDOS:
+		ASSERT_EC(0, _dragondos_gs_free(path->path.dragondos, &space));
+		break;
+	default:
+		/* The chain itself has as many as the SIR says. */
+		ASSERT_EC(0, _flex_count_free_chain(path->path.flex, &space));
+		ASSERT_EC(0, _flex_gs_free(path->path.flex, &i));
+		ASSERT_EQUALS(space, i);
+		break;
+	}
+	ASSERT_EC(0, _coco_close(path));
+	*free_units = space;
+}
+
+/* Files growing in turn each keep what was written, and deleting them gives
+   back all they took. */
+static void grow_in_turn(_path_type type, diskimage_format format)
+{
+	coco_path_id paths[FILES];
+	u_int before = 0, after = 0;
+	int f, i;
+
+	STEP(make_disk(type, format));
+	STEP(free_space(type, &before));
+	for (f = 0; f < FILES; f++)
+	{
+		STEP(create(&paths[f], names[f]));
+	}
+	for (i = 0; i < CHUNKS; i++)
+	{
+		for (f = 0; f < FILES; f++)
+		{
+			STEP(put(paths[f], i * CHUNK, 'A' + f, CHUNK));
+		}
+	}
+	for (f = 0; f < FILES; f++)
+	{
+		ASSERT_EC(0, _coco_close(paths[f]));
+	}
+	for (f = 0; f < FILES; f++)
+	{
+		STEP(check(names[f], 'A' + f, CHUNK * CHUNKS));
+	}
+	for (f = 0; f < FILES; f++)
+	{
+		ASSERT_EC(0, _coco_delete((char *) names[f]));
+	}
+	STEP(free_space(type, &after));
+	ASSERT_EQUALS(before, after);
+}
+
+void test_files_growing_in_turn()
+{
+	size_t t, f;
+
+	for (t = 0; t < TYPES; t++)
+	{
+		for (f = 0; f < IMAGE_FORMATS; f++)
+		{
+			STEP(grow_in_turn(types[t], image_formats[f]));
+		}
+	}
+	remove(IMAGE);
+}
+
+/* Space another path frees or takes while a file is open is neither lost nor
+   given out twice. */
+void test_delete_and_create_while_open()
+{
+	size_t t;
+	u_int before = 0, after = 0;
+
+	for (t = 0; t < TYPES; t++)
+	{
+		coco_path_id a, b, c;
+		int i;
+
+		STEP(make_disk(types[t], DISKIMAGE_RAW));
+		STEP(free_space(types[t], &before));
+		STEP(create(&b, names[1]));
+		for (i = 0; i < CHUNKS; i++)
+		{
+			STEP(put(b, i * CHUNK, 'B', CHUNK));
+		}
+		ASSERT_EC(0, _coco_close(b));
+
+		STEP(create(&a, names[0]));
+		STEP(put(a, 0, 'A', CHUNK));
+		ASSERT_EC(0, _coco_delete((char *) names[1]));
+		STEP(create(&c, names[2]));
+		for (i = 0; i < CHUNKS; i++)
+		{
+			STEP(put(c, i * CHUNK, 'C', CHUNK));
+			STEP(put(a, (i + 1) * CHUNK, 'A', CHUNK));
+		}
+		ASSERT_EC(0, _coco_close(a));
+		ASSERT_EC(0, _coco_close(c));
+
+		STEP(check(names[0], 'A', CHUNK * (CHUNKS + 1)));
+		STEP(check(names[2], 'C', CHUNK * CHUNKS));
+		ASSERT_EC(0, _coco_delete((char *) names[0]));
+		ASSERT_EC(0, _coco_delete((char *) names[2]));
+		STEP(free_space(types[t], &after));
+		ASSERT_EQUALS(before, after);
+	}
+	remove(IMAGE);
+}
+
+/* cocofuse sets a file's size through a path of its own, so the path the file
+   is open on must notice.  Disk BASIC files can't be cut. */
+void test_cut_by_another_path()
+{
+	static const _path_type can_cut[] = { OS9, DRAGONDOS, FLEX };
+	size_t t;
+
+	for (t = 0; t < sizeof(can_cut) / sizeof(can_cut[0]); t++)
+	{
+		coco_path_id a, b, cutter;
+		u_int before = 0, after = 0;
+		int i;
+
+		STEP(make_disk(can_cut[t], DISKIMAGE_RAW));
+		STEP(free_space(can_cut[t], &before));
+		STEP(create(&a, names[0]));
+		for (i = 0; i < CHUNKS; i++)
+		{
+			STEP(put(a, i * CHUNK, 'A', CHUNK));
+		}
+		STEP(put(a, CHUNK * (CHUNKS - 1) + 10, 'X', 4));
+
+		ASSERT_EC(0, _coco_open(&cutter, (char *) names[0], RW));
+		ASSERT_EC(0, _coco_ss_size(cutter, 6));
+		ASSERT_EC(0, _coco_close(cutter));
+
+		STEP(create(&b, names[1]));
+		for (i = 0; i < CHUNKS; i++)
+		{
+			STEP(put(b, i * CHUNK, 'B', CHUNK));
+		}
+		STEP(put(a, 6, 'A', CHUNK));
+		ASSERT_EC(0, _coco_close(a));
+		ASSERT_EC(0, _coco_close(b));
+
+		STEP(check(names[0], 'A', CHUNK + 6));
+		STEP(check(names[1], 'B', CHUNK * CHUNKS));
+		ASSERT_EC(0, _coco_delete((char *) names[0]));
+		ASSERT_EC(0, _coco_delete((char *) names[1]));
+		STEP(free_space(can_cut[t], &after));
+		ASSERT_EQUALS(before, after);
+	}
+	remove(IMAGE);
+}
+
+/* A path reads a sector as another left it, not as it was when last read. */
+void test_sector_changed_by_another_open()
+{
+	size_t f;
+
+	for (f = 0; f < IMAGE_FORMATS; f++)
+	{
+		diskimage_id reader, writer;
+		u_char out[256], in[256];
+		u_int size = sizeof(in);
+		int pass;
+
+		remove(IMAGE);
+		ASSERT_EC(0, _diskimage_create(IMAGE, image_formats[f], 1, 35, 256, 18, 0, 0, 0xFF));
+		ASSERT_EC(0, _diskimage_open(&reader, IMAGE, FAM_READ));
+		ASSERT_EC(0, _diskimage_open(&writer, IMAGE, RW));
+		for (pass = 0; pass < 3; pass++)
+		{
+			memset(out, 0x11 * (pass + 1), sizeof(out));
+			ASSERT_EC(0, _diskimage_write_sector(writer, 3, 0, 5, out, sizeof(out)));
+			ASSERT_EC(0, _diskimage_read_sector(reader, 3, 0, 5, in, &size));
+			ASSERT_MEM_EQUALS(out, in, sizeof(in));
+		}
+		ASSERT_EC(0, _diskimage_close(reader));
+		ASSERT_EC(0, _diskimage_close(writer));
+	}
+	remove(IMAGE);
+}
+
+int main()
+{
+	RUN(test_sector_changed_by_another_open);
+	RUN(test_files_growing_in_turn);
+	RUN(test_delete_and_create_while_open);
+	RUN(test_cut_by_another_path);
+	return TEST_REPORT();
+}

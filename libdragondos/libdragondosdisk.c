@@ -209,3 +209,20 @@ error_code _dd_flush(dragondos_path_id path)
 	}
 	return 0;
 }
+
+/* Read the directory track again when it is next needed, but for changes not
+   yet written, as other paths to the image may have changed it.  One of them
+   may have the same file, so its size is found again. */
+error_code _dd_refresh(dragondos_path_id path)
+{
+	u_int i;
+
+	for (i = 0; i < DRAGONDOS_TRACK_SECTORS; i++)
+	{
+		if (!path->track_dirty[i])
+		{
+			path->track_loaded[i] = 0;
+		}
+	}
+	return path->israw ? 0 : _dd_file_size(path, &path->filesize);
+}

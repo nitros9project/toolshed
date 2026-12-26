@@ -642,6 +642,7 @@ static error_code _os9_truncate_seg_list(os9_path_id path)
 	int i;
 	unsigned int file_size, rounded_size, max_size, truncation;
 	unsigned int clusters_to_truncate = 0;
+	error_code refresh_ec;
 
 
 	/* 1. Only a path that can write can truncate anything. */
@@ -706,6 +707,12 @@ static error_code _os9_truncate_seg_list(os9_path_id path)
 	if (clusters_to_truncate == 0 || path->bitmap_ec != 0)
 	{
 		return 0;
+	}
+
+	refresh_ec = _os9_refresh_bitmap(path);
+	if (refresh_ec != 0)
+	{
+		return refresh_ec;
 	}
 
 	while (clusters_to_truncate--)
@@ -954,15 +961,9 @@ static int init_bitmap(os9_path_id path)
  */
 static error_code term_bitmap(os9_path_id path)
 {
-	error_code ec = 0;
-
 	/* 1. Write back out bitmap if it changed. */
 
-	if ((path->mode & FAM_WRITE) && path->bitmap_ec == 0 &&
-	    memcmp(path->bitmap, path->saved_bitmap, path->bitmap_bytes) != 0)
-	{
-		ec = _os9_lsn_put(path, 1, 0, path->bitmap, path->bitmap_bytes);
-	}
+	error_code ec = _os9_flush_bitmap(path);
 
 	free(path->bitmap);
 	free(path->saved_bitmap);

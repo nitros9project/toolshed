@@ -165,6 +165,8 @@ error_code _os9_lsn_get(os9_path_id path, int lsn, u_int offset, void *buffer, u
 error_code _os9_lsn_put(os9_path_id path, int lsn, u_int offset, const void *buffer, u_int size);
 u_int _os9_lsn_read(os9_path_id path, int lsn, u_int offset, void *buffer, u_int size);
 u_int _os9_lsn_write(os9_path_id path, int lsn, u_int offset, const void *buffer, u_int size);
+error_code _os9_refresh_bitmap(os9_path_id path);
+error_code _os9_flush_bitmap(os9_path_id path);
 error_code _os9_allbit(u_char *bitmap, int firstbit, int numbits);
 error_code _os9_delbit(u_char *bitmap, int firstbit, int numbits);
 int _os9_ckbit( u_char *bitmap, int LSN );

@@ -229,7 +229,11 @@ error_code _dragondos_close(dragondos_path_id path)
 
 	if (path->spare_count != 0)
 	{
-		ec = _dd_release(path, path->spare_lsn, path->spare_count);
+		ec = _dd_refresh(path);
+		if (ec == 0)
+		{
+			ec = _dd_release(path, path->spare_lsn, path->spare_count);
+		}
 		path->spare_count = 0;
 	}
 	if (ec == 0)

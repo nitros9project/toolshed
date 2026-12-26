@@ -15,6 +15,25 @@ static error_code extend_fat_chain(decb_path_id path, int current_size,
 error_code find_free_granule(decb_path_id path, int *granule, int next_to);
 
 
+/* Read the file's directory entry again, as another path to the file may have
+ * changed it.
+ */
+
+static error_code refresh_entry(decb_path_id path)
+{
+	char buffer[256];
+	int offset = path->this_directory_entry_index * sizeof(decb_dir_entry);
+	error_code ec = _decb_gs_sector(path, 17, 3 + offset / 256, buffer);
+
+	if (ec == 0)
+	{
+		memcpy(&path->dir_entry, buffer + offset % 256, sizeof(decb_dir_entry));
+	}
+
+	return ec;
+}
+
+
 error_code _decb_write(decb_path_id path, void *buffer, u_int * size)
 {
 	error_code ec = 0;
@@ -39,7 +58,26 @@ error_code _decb_write(decb_path_id path, void *buffer, u_int * size)
 	}
 
 
-	/* 3. Get the file's current size. */
+	/* 3. Take in what other paths to the image have changed, and get the
+	 *    file's current size.
+	 */
+
+	if (path->fat_ec == 0)
+	{
+		ec = _decb_refresh_fat(path);
+
+		if (ec == 0)
+		{
+			ec = refresh_entry(path);
+		}
+
+		if (ec != 0)
+		{
+			*size = 0;
+
+			return ec;
+		}
+	}
 
 	ec = _decb_gs_size(path, &current_size);
 
@@ -72,6 +110,13 @@ error_code _decb_write(decb_path_id path, void *buffer, u_int * size)
 
 
 		/* 2. If there is an error, time to abort */
+
+		if (ec == 0)
+		{
+			/* Other paths must not be given the new granules. */
+
+			ec = _decb_flush_fat(path);
+		}
 
 		if (ec != 0)
 		{

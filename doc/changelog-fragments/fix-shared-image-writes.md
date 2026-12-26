@@ -1,0 +1,3 @@
+* **Several files open on one image**: writing to two files at once on the same OS-9, Disk BASIC, Dragon DOS or FLEX image no longer gives them the same sectors, which overwrote one file with the other's data. Each open path kept its own copy of the disk's free space; it now takes in what other paths have changed before allocating, and writes its own changes straight away. `cocofuse` could do this when two files were copied to a mounted image together.
+* **HFE images**: an image open on more than one path no longer reads sectors as they were when it was opened.
+* **`cocofuse`**: requests are handled one at a time, as the libraries it uses are not safe to call from several threads.

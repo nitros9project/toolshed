@@ -328,6 +328,12 @@ error_code _flex_close(flex_path_id path)
 			map_ec = _fx_write_random_map(path);
 		}
 
+		/* Another path may have written to the file. */
+		if (ec == 0 && _flex_entry_sectors(&path->entry) == 0)
+		{
+			ec = _fx_refresh(path);
+		}
+
 		/* FLEX deletes a file left with no sectors when it is closed. */
 		if (ec == 0 && _flex_entry_sectors(&path->entry) == 0)
 		{

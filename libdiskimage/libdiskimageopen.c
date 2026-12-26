@@ -39,6 +39,10 @@ static error_code open_file(const char *pathname, const char *fopen_mode, FILE *
 		return UnixToCoCoError(errno);
 	}
 
+	/* Another open of the same file may change it, so nothing read from it
+	   can be kept in the stream's buffer. */
+	setvbuf(*fd, NULL, _IONBF, 0);
+
 	memset(header, 0, DI_HEADER_PROBE);
 	got = fread(header, 1, DI_HEADER_PROBE, *fd);
 	if ((got < DI_HEADER_PROBE && ferror(*fd)) ||

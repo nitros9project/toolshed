@@ -91,6 +91,18 @@ error_code _os9_write(os9_path_id path, void *buffer, u_int * size)
 
 		/* 6b. If there is not enough room, we need to extend the segment list */
 
+		if (accum_size < path->filepos + *size && path->bitmap_ec == 0)
+		{
+			/* Another path may have allocated or freed clusters. */
+
+			ec = _os9_refresh_bitmap(path);
+
+			if (ec != 0)
+			{
+				return ec;
+			}
+		}
+
 		while (accum_size < path->filepos + *size)
 		{
 			int delta;
@@ -109,12 +121,23 @@ error_code _os9_write(os9_path_id path, void *buffer, u_int * size)
 
 			if (ec != 0)
 			{
+				_os9_flush_bitmap(path);
 				_os9_lsn_put(path, path->pl_fd_lsn, 0, &fd_sector, sizeof(fd_stats));
 
 				return (ec);
 			}
 
 			accum_size += delta;
+		}
+
+
+		/* 6c. Other paths must not be given the new clusters. */
+
+		ec = _os9_flush_bitmap(path);
+
+		if (ec != 0)
+		{
+			return ec;
 		}
 
 

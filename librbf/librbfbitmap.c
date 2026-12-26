@@ -8,7 +8,83 @@
 #include <string.h>
 
 #include "cocotypes.h"
+#include "cocopath.h"
 #include "os9path.h"
+
+
+/* Take in what other paths to the image have changed in the bitmap since it
+ * was read, keeping the bits this path has changed and not yet written.
+ */
+
+error_code _os9_refresh_bitmap(os9_path_id path)
+{
+	u_char *disk;
+	error_code ec;
+	int i;
+
+	if (path->bitmap_ec != 0)
+	{
+		return path->bitmap_ec;
+	}
+
+	disk = malloc(path->bitmap_bytes + 1);
+	if (disk == NULL)
+	{
+		return EOS_MF;
+	}
+
+	ec = _os9_lsn_get(path, 1, 0, disk, path->bitmap_bytes);
+	for (i = 0; ec == 0 && i < path->bitmap_bytes; i++)
+	{
+		u_char changed = path->bitmap[i] ^ path->saved_bitmap[i];
+
+		path->bitmap[i] = (disk[i] & ~changed) | (path->bitmap[i] & changed);
+		path->saved_bitmap[i] = disk[i];
+	}
+	free(disk);
+
+	return ec;
+}
+
+
+
+/* Write the sectors of the bitmap this path has changed, so that other paths
+ * to the image see what it has taken and freed.
+ */
+
+error_code _os9_flush_bitmap(os9_path_id path)
+{
+	error_code ec;
+	int offset;
+
+	if ((path->mode & FAM_WRITE) == 0 || path->bitmap_ec != 0 ||
+	    memcmp(path->bitmap, path->saved_bitmap, path->bitmap_bytes) == 0)
+	{
+		return 0;
+	}
+
+	ec = _os9_refresh_bitmap(path);
+	for (offset = 0; ec == 0 && offset < path->bitmap_bytes; offset += path->bps)
+	{
+		int size = path->bitmap_bytes - offset;
+
+		if (size > (int) path->bps)
+		{
+			size = path->bps;
+		}
+		if (memcmp(path->bitmap + offset, path->saved_bitmap + offset, size) != 0)
+		{
+			ec = _os9_lsn_put(path, 1, offset, path->bitmap + offset, size);
+			if (ec == 0)
+			{
+				memcpy(path->saved_bitmap + offset, path->bitmap + offset, size);
+			}
+		}
+	}
+
+	return ec;
+}
+
 
 
 /* Allocate a bit from the bitmap for numbits, starting at firstbit
