@@ -71,6 +71,14 @@ struct _diskimage_path
 {
 	FILE *fd;
 	int mode;
+
+	/* Every open image is in a list, to tell the others of a deleted file */
+	struct _diskimage_path *next;
+	char *pathname;
+	long long file;
+	int file_set;
+	int file_deleted;
+
 	diskimage_format format;
 	int write_protected;
 	u_int cylinders;

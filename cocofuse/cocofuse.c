@@ -4,6 +4,7 @@
  * $Id$
  ********************************************************************/
 #include <stdio.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
@@ -789,6 +790,7 @@ char *make_absolute(const char *path)
 int main(int argc, char **argv)
 {
 	int rc;
+	char **fuse_argv;
 
 	if (argc < 3)
 	{
@@ -807,9 +809,21 @@ int main(int argc, char **argv)
 #ifdef DEBUG
 		openlog("cocofuse", LOG_PID, LOG_DAEMON);
 #endif
+		/* Take the image out of the arguments, and handle one request
+		   at a time: two at once could give files the same space. */
 		argv[1] = argv[0];
-		rc = fuse_main(argc - 1, &argv[1],
+		fuse_argv = malloc((argc + 1) * sizeof(*fuse_argv));
+		if (fuse_argv == NULL)
+		{
+			free(dsk);
+			return 1;
+		}
+		memcpy(fuse_argv, &argv[1], (argc - 1) * sizeof(*fuse_argv));
+		fuse_argv[argc - 1] = "-s";
+		fuse_argv[argc] = NULL;
+		rc = fuse_main(argc, fuse_argv,
 			       &coco_filesystem_operations, NULL);
+		free(fuse_argv);
 #ifdef DEBUG
 		closelog();
 #endif

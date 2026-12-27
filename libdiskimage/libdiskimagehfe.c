@@ -158,9 +158,9 @@ static void set_cell(di_hfe *hfe, u_int cylinder, u_int side, long t, int value)
 }
 
 
-/* Write a side's cell bytes first to last back to the file, a block's share
-   at a time. */
-static error_code flush_cells(diskimage_id disk, u_int cylinder, u_int side, long first, long last)
+/* Move a side's cell bytes first to last between memory and the file, a
+   block's share at a time. */
+static error_code transfer_cells(diskimage_id disk, u_int cylinder, u_int side, long first, long last, int write)
 {
 	di_hfe *hfe = disk->hfe;
 
@@ -174,7 +174,8 @@ static error_code flush_cells(diskimage_id disk, u_int cylinder, u_int side, lon
 		{
 			end = last + 1;
 		}
-		ec = di_write_at(disk, offset, &hfe->file[offset], (size_t)(end - first));
+		ec = write ? di_write_at(disk, offset, &hfe->file[offset], (size_t)(end - first)) :
+			     di_read_at(disk, offset, &hfe->file[offset], (size_t)(end - first));
 		if (ec != 0)
 		{
 			return ec;
@@ -183,6 +184,19 @@ static error_code flush_cells(diskimage_id disk, u_int cylinder, u_int side, lon
 	}
 
 	return 0;
+}
+
+
+/* Read a sector's data and CRC cells again, with a byte of cells either
+   side, as another open of the file may have changed them. */
+static error_code refresh_sector(diskimage_id disk, const di_sector *sector)
+{
+	long first = sector->data_off / 8 - 1;
+	long last = (sector->data_off + (long)(sector->size + 2) * sector->step) / 8 + 1;
+	long length = (long)disk->hfe->side_length[sector->cylinder];
+
+	return transfer_cells(disk, sector->cylinder, sector->side, first < 0 ? 0 : first,
+			      last < length ? last : length - 1, 0);
 }
 
 
@@ -611,6 +625,12 @@ error_code di_hfe_read(diskimage_id disk, const di_sector *sector, u_char *buffe
 	long t = sector->data_off;
 	u_int i;
 	int bit;
+	error_code ec = refresh_sector(disk, sector);
+
+	if (ec != 0)
+	{
+		return ec;
+	}
 
 	for (i = 0; i < sector->size; i++)
 	{
@@ -681,6 +701,12 @@ error_code di_hfe_write(diskimage_id disk, const di_sector *sector, const u_char
 	u_int i, total = sector->size + 2;
 	int bit, previous;
 	long pulse = 0;
+	error_code ec = refresh_sector(disk, sector);
+
+	if (ec != 0)
+	{
+		return ec;
+	}
 
 	field[0] = sector->mark;
 	memcpy(&field[1], data, sector->size);
@@ -729,7 +755,7 @@ error_code di_hfe_write(diskimage_id disk, const di_sector *sector, const u_char
 		end = t + 1;
 	}
 
-	return flush_cells(disk, sector->cylinder, sector->side, sector->data_off / 8, (end - 1) / 8);
+	return transfer_cells(disk, sector->cylinder, sector->side, sector->data_off / 8, (end - 1) / 8, 1);
 }
 
 

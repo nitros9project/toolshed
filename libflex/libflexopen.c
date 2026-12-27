@@ -206,6 +206,12 @@ static error_code load_file(flex_path_id path)
 	return ec;
 }
 
+/* Say which file the path has, for _diskimage_delete_file. */
+void _fx_set_file(flex_path_id path)
+{
+	_diskimage_set_file(path->disk, ((long long)path->entry_track << 16) | (path->entry_sector << 8) | path->entry_slot);
+}
+
 error_code _flex_open(flex_path_id *path, const char *pathlist, int mode)
 {
 	flex_path_id new_path;
@@ -229,6 +235,7 @@ error_code _flex_open(flex_path_id *path, const char *pathlist, int mode)
 		{
 			return _fx_close_image(new_path, ec);
 		}
+		_fx_set_file(new_path);
 	}
 
 	*path = new_path;
@@ -292,6 +299,7 @@ error_code _flex_create(flex_path_id *path, const char *pathlist, int mode)
 		return _fx_close_image(new_path, ec);
 	}
 
+	_fx_set_file(new_path);
 	memset(&new_path->entry, 0, sizeof(new_path->entry));
 	memcpy(new_path->entry.filename, name, 8);
 	memcpy(new_path->entry.file_extension, &name[8], 3);
@@ -317,7 +325,7 @@ error_code _flex_close(flex_path_id path)
 	error_code ec = 0;
 	error_code map_ec = 0;
 
-	if (!path->israw && (path->mode & FAM_WRITE))
+	if (!path->israw && (path->mode & FAM_WRITE) && !_diskimage_file_deleted(path->disk))
 	{
 		ec = _fx_flush_buffer(path);
 
@@ -328,9 +336,20 @@ error_code _flex_close(flex_path_id path)
 			map_ec = _fx_write_random_map(path);
 		}
 
+		/* Another path may have written to the file. */
+		if (ec == 0 && _flex_entry_sectors(&path->entry) == 0)
+		{
+			ec = _fx_refresh(path);
+			if (ec == EOS_PNNF)
+			{
+				return _fx_close_image(path, 0);
+			}
+		}
+
 		/* FLEX deletes a file left with no sectors when it is closed. */
 		if (ec == 0 && _flex_entry_sectors(&path->entry) == 0)
 		{
+			_diskimage_delete_file(path->disk);
 			path->entry.filename[0] = 0xFF;
 			path->entry_dirty = 1;
 		}

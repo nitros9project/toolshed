@@ -146,6 +146,7 @@ error_code _dragondos_open(dragondos_path_id *path, const char *pathlist, int mo
 		{
 			return close_image(new_path, ec);
 		}
+		_diskimage_set_file(new_path->disk, new_path->entry_index);
 	}
 
 	*path = new_path;
@@ -209,6 +210,7 @@ error_code _dragondos_create(dragondos_path_id *path, const char *pathlist, int 
 		return close_image(new_path, ec);
 	}
 
+	_diskimage_set_file(new_path->disk, new_path->entry_index);
 	memset(entry, 0, sizeof(*entry));
 	memcpy(entry->u.header.filename, name, 11);
 	_dd_entry_dirty(new_path, new_path->entry_index);
@@ -229,7 +231,13 @@ error_code _dragondos_close(dragondos_path_id path)
 
 	if (path->spare_count != 0)
 	{
-		ec = _dd_release(path, path->spare_lsn, path->spare_count);
+		ec = _dd_refresh(path);
+
+		/* The file being deleted doesn't free these. */
+		if (ec == 0 || ec == EOS_PNNF)
+		{
+			ec = _dd_release(path, path->spare_lsn, path->spare_count);
+		}
 		path->spare_count = 0;
 	}
 	if (ec == 0)

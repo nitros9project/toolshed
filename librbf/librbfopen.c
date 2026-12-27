@@ -396,6 +396,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 	{
 		free((*path)->bitmap);
 		free((*path)->saved_bitmap);
+		free((*path)->bitmap_fresh);
 		term_lsn0(*path);
 		_diskimage_close((*path)->disk);
 		term_pd(*path);
@@ -474,6 +475,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 
 		free((*path)->bitmap);
 		free((*path)->saved_bitmap);
+		free((*path)->bitmap_fresh);
 		term_lsn0(*path);
 
 		_diskimage_close((*path)->disk);
@@ -510,6 +512,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 
 			free((*path)->bitmap);
 			free((*path)->saved_bitmap);
+			free((*path)->bitmap_fresh);
 			term_lsn0(*path);
 
 			_diskimage_close((*path)->disk);
@@ -532,6 +535,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 
 			free((*path)->bitmap);
 			free((*path)->saved_bitmap);
+			free((*path)->bitmap_fresh);
 			term_lsn0(*path);
 
 			_diskimage_close((*path)->disk);
@@ -642,6 +646,7 @@ static error_code _os9_truncate_seg_list(os9_path_id path)
 	int i;
 	unsigned int file_size, rounded_size, max_size, truncation;
 	unsigned int clusters_to_truncate = 0;
+	error_code refresh_ec;
 
 
 	/* 1. Only a path that can write can truncate anything. */
@@ -706,6 +711,12 @@ static error_code _os9_truncate_seg_list(os9_path_id path)
 	if (clusters_to_truncate == 0 || path->bitmap_ec != 0)
 	{
 		return 0;
+	}
+
+	refresh_ec = _os9_refresh_bitmap(path);
+	if (refresh_ec != 0)
+	{
+		return refresh_ec;
 	}
 
 	while (clusters_to_truncate--)
@@ -928,8 +939,9 @@ static int init_bitmap(os9_path_id path)
 
 	path->bitmap = (u_char *) malloc(bitmap_sectors * path->bps);
 	path->saved_bitmap = (u_char *) malloc(bitmap_sectors * path->bps);
+	path->bitmap_fresh = (u_char *) calloc(bitmap_sectors + 1, 1);
 
-	if (path->bitmap == NULL || path->saved_bitmap == NULL)
+	if (path->bitmap == NULL || path->saved_bitmap == NULL || path->bitmap_fresh == NULL)
 	{
 		return 1;
 	}
@@ -954,18 +966,13 @@ static int init_bitmap(os9_path_id path)
  */
 static error_code term_bitmap(os9_path_id path)
 {
-	error_code ec = 0;
-
 	/* 1. Write back out bitmap if it changed. */
 
-	if ((path->mode & FAM_WRITE) && path->bitmap_ec == 0 &&
-	    memcmp(path->bitmap, path->saved_bitmap, path->bitmap_bytes) != 0)
-	{
-		ec = _os9_lsn_put(path, 1, 0, path->bitmap, path->bitmap_bytes);
-	}
+	error_code ec = _os9_flush_bitmap(path);
 
 	free(path->bitmap);
 	free(path->saved_bitmap);
+	free(path->bitmap_fresh);
 
 
 	return ec;

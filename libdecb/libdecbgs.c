@@ -11,6 +11,8 @@
 #include "decbpath.h"
 #include "cococonv.h"
 
+static error_code known_size(decb_path_id path, u_int * size);
+
 
 error_code _decb_gs_fd(decb_path_id path, decb_file_stat * stat)
 {
@@ -18,10 +20,10 @@ error_code _decb_gs_fd(decb_path_id path, decb_file_stat * stat)
 	u_int size;
 
 
+	ec = _decb_gs_size(path, &size);
+
 	stat->file_type = path->dir_entry.file_type;
 	stat->data_type = path->dir_entry.ascii_flag;
-
-	ec = _decb_gs_size(path, &size);
 
 	if (ec == 0)
 	{
@@ -65,7 +67,14 @@ error_code _decb_gs_eof(decb_path_id path)
 	u_int filesize;
 
 
-	ec = _decb_gs_size(path, &filesize);
+	ec = known_size(path, &filesize);
+
+	/* Another path may have made the file longer. */
+
+	if (ec == 0 && path->filepos >= filesize)
+	{
+		ec = _decb_gs_size(path, &filesize);
+	}
 
 	if (ec == 0 && path->filepos >= filesize)
 	{
@@ -108,7 +117,9 @@ error_code _decb_gs_chain(decb_path_id path, u_int first, u_int *granules, u_int
 }
 
 
-error_code _decb_gs_size(decb_path_id path, u_int * size)
+/* The file's size, going by what the path has of the FAT and directory. */
+
+static error_code known_size(decb_path_id path, u_int * size)
 {
 	error_code ec = 0;
 	int curr_granule;
@@ -155,6 +166,26 @@ error_code _decb_gs_size(decb_path_id path, u_int * size)
 
 
 	return ec;
+}
+
+
+/* The file's size now, with what other paths to the image have changed. */
+
+error_code _decb_gs_size(decb_path_id path, u_int * size)
+{
+	*size = 0;
+
+	if (path->israw == 0)
+	{
+		error_code ec = _decb_refresh(path);
+
+		if (ec != 0)
+		{
+			return ec;
+		}
+	}
+
+	return known_size(path, size);
 }
 
 

@@ -70,6 +70,9 @@ error_code _decb_kill(char *pathlist)
 	}
 
 
+	_diskimage_delete_file(path->disk);
+
+
 	/* 5. Clear the granules in the FAT used by this entry. */
 
 	curr_granule = path->dir_entry.first_granule;

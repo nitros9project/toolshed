@@ -32,6 +32,85 @@ error_code _fx_flush_buffer(flex_path_id path)
 	return ec;
 }
 
+/* Take in what other paths to the image have changed since this one last
+   read or wrote.  They may have used the free chain, or have the same file.
+   EOS_PNNF says the file has been deleted. */
+error_code _fx_refresh(flex_path_id path)
+{
+	flex_dir_entry entry;
+	error_code ec;
+
+	if (path->israw)
+	{
+		return 0;
+	}
+	if (_diskimage_file_deleted(path->disk))
+	{
+		return EOS_PNNF;
+	}
+
+	if (!path->sir_dirty && (path->mode & FAM_WRITE))
+	{
+		u_char sir[FLEX_SECTOR_SIZE];
+
+		ec = _fx_read_sector(path, 0, FLEX_SIR_SECTOR, sir);
+		if (ec != 0)
+		{
+			return ec;
+		}
+		memcpy(path->sir, sir, sizeof(sir));
+	}
+
+	/* What could not be written before is still to be. */
+	if (path->entry_dirty || path->buffer_dirty)
+	{
+		return 0;
+	}
+
+	ec = _fx_read_entry(path, path->entry_track, path->entry_sector, path->entry_slot, &entry);
+	if (ec != 0)
+	{
+		return ec;
+	}
+	if (entry.filename[0] == FLEX_ENTRY_UNUSED || (entry.filename[0] & FLEX_ENTRY_DELETED))
+	{
+		return EOS_PNNF;
+	}
+	if (memcmp(&entry, &path->entry, sizeof(entry)) != 0)
+	{
+		path->entry = entry;
+		return _fx_set_data_start(path);
+	}
+	if (path->buffer_valid)
+	{
+		/* Kept with a bad CRC, as _fx_load_data does. */
+		ec = _fx_read_sector(path, path->buffer_track, path->buffer_sector, path->buffer);
+		path->buffer_valid = ec == 0 || ec == EOS_CRC;
+	}
+	return 0;
+}
+
+/* Write all that has changed, for other paths to the image to see.  A sector
+   kept until later could by then be another file's. */
+error_code _fx_finish(flex_path_id path)
+{
+	error_code ec = _fx_flush(path);
+
+	if (ec == 0)
+	{
+		ec = _fx_flush_buffer(path);
+	}
+	if (ec == 0 && path->entry_dirty)
+	{
+		ec = _fx_write_entry(path, path->entry_track, path->entry_sector, path->entry_slot, &path->entry);
+		if (ec == 0)
+		{
+			path->entry_dirty = 0;
+		}
+	}
+	return ec;
+}
+
 static error_code writable(flex_path_id path)
 {
 	if (path->israw || !(path->mode & FAM_WRITE))
@@ -266,8 +345,13 @@ error_code _flex_write(flex_path_id path, const void *buffer, u_int *size)
 	u_int wanted = *size;
 	u_int done = 0;
 	u_int needed;
-	error_code ec = writable(path);
+	error_code ec = _fx_refresh(path);
+	error_code finish_ec;
 
+	if (ec == 0)
+	{
+		ec = writable(path);
+	}
 	*size = 0;
 	if (ec != 0)
 	{
@@ -306,24 +390,35 @@ error_code _flex_write(flex_path_id path, const void *buffer, u_int *size)
 		path->filepos += count;
 	}
 
+	finish_ec = _fx_finish(path);
 	*size = done;
-	return ec;
+	return ec != 0 ? ec : finish_ec;
 }
 
 error_code _flex_ss_size(flex_path_id path, u_int size)
 {
 	u_int sectors = (size + FLEX_DATA_SIZE - 1) / FLEX_DATA_SIZE;
-	error_code ec = writable(path);
+	error_code ec = _fx_refresh(path);
+	error_code finish_ec;
 
+	if (ec == 0)
+	{
+		ec = writable(path);
+	}
 	if (ec != 0)
 	{
 		return ec;
 	}
 	if (sectors > path->data_sectors)
 	{
-		return _fx_extend(path, sectors);
+		ec = _fx_extend(path, sectors);
 	}
-	return _fx_truncate(path, sectors);
+	else
+	{
+		ec = _fx_truncate(path, sectors);
+	}
+	finish_ec = _fx_finish(path);
+	return ec != 0 ? ec : finish_ec;
 }
 
 error_code _flex_ss_fd(flex_path_id path, const flex_file_stat *stat)
@@ -333,6 +428,11 @@ error_code _flex_ss_fd(flex_path_id path, const flex_file_stat *stat)
 	if (path->israw || !(path->mode & FAM_WRITE))
 	{
 		return EOS_BMODE;
+	}
+	ec = _fx_refresh(path);
+	if (ec != 0)
+	{
+		return ec;
 	}
 
 	/* Bits FLEX doesn't define are kept as they were. */

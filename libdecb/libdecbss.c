@@ -19,6 +19,18 @@ error_code _decb_ss_fd(decb_path_id path, decb_file_stat * stat)
 //      decb_dir_entry  de;
 
 
+	/* The rest of the entry stays as another path may have left it. */
+
+	if (path->israw == 0 && path->fat_ec == 0)
+	{
+		ec = _decb_refresh(path);
+
+		if (ec != 0)
+		{
+			return ec;
+		}
+	}
+
 	path->dir_entry.file_type = stat->file_type;
 	path->dir_entry.ascii_flag = stat->data_type;
 

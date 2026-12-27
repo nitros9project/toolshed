@@ -96,18 +96,75 @@ void _decb_load_fat(decb_path_id path)
 }
 
 
-/* Write the FAT back if it changed, and close the image file. */
-error_code _decb_close_image(decb_path_id path)
+/* Take in what other paths to the image have changed in the FAT since it was
+   read, keeping what this path has changed and not yet written. */
+error_code _decb_refresh_fat(decb_path_id path)
 {
-	error_code ec = 0;
-	error_code close_ec;
+	u_char disk[256];
+	size_t i;
+	error_code ec = path->fat_ec;
 
-	if ((path->mode & FAM_WRITE) && path->fat_ec == 0 && memcmp(path->FAT, path->saved_FAT, sizeof(path->FAT)) != 0)
+	if (ec == 0)
+	{
+		ec = _decb_gs_sector(path, 17, 2, (char *) disk);
+	}
+	if (ec != 0)
+	{
+		return ec;
+	}
+
+	for (i = 0; i < sizeof(path->FAT); i++)
+	{
+		if (path->FAT[i] == path->saved_FAT[i])
+		{
+			path->FAT[i] = disk[i];
+		}
+		path->saved_FAT[i] = disk[i];
+	}
+
+	return 0;
+}
+
+
+/* Write the FAT back if it changed, so that other paths to the image see what
+   this one has taken and freed. */
+error_code _decb_flush_fat(decb_path_id path)
+{
+	error_code ec;
+
+	if ((path->mode & FAM_WRITE) == 0 || path->fat_ec != 0 ||
+	    memcmp(path->FAT, path->saved_FAT, sizeof(path->FAT)) == 0)
+	{
+		return 0;
+	}
+
+	ec = _decb_refresh_fat(path);
+	if (ec == 0)
 	{
 		ec = _decb_ss_sector(path, 17, 2, (char *) path->FAT);
 	}
+	if (ec == 0)
+	{
+		memcpy(path->saved_FAT, path->FAT, sizeof(path->FAT));
+	}
 
-	close_ec = _diskimage_close(path->disk);
+	return ec;
+}
+
+
+/* Say which file the path has, for _diskimage_delete_file. */
+void _decb_set_file(decb_path_id path)
+{
+	_diskimage_set_file(path->disk, ((long long) path->hdbdos_offset + path->disk_offset) * 256 +
+					path->this_directory_entry_index);
+}
+
+
+/* Write the FAT back if it changed, and close the image file. */
+error_code _decb_close_image(decb_path_id path)
+{
+	error_code ec = _decb_flush_fat(path);
+	error_code close_ec = _diskimage_close(path->disk);
 
 	return ec != 0 ? ec : close_ec;
 }

@@ -328,16 +328,21 @@ error_code _dragondos_write(dragondos_path_id path, const void *buffer, u_int *s
 	const u_char *in = buffer;
 	u_int wanted = *size;
 	u_int done = 0;
-	u_int old_size = path->filesize;
+	u_int old_size;
 	u_int start = path->filepos;
 	error_code ec;
 
 	*size = 0;
-	ec = _dd_writable_file(path);
+	ec = _dd_refresh(path);
+	if (ec == 0)
+	{
+		ec = _dd_writable_file(path);
+	}
 	if (ec != 0)
 	{
 		return ec;
 	}
+	old_size = path->filesize;
 	if (wanted == 0)
 	{
 		return 0;
@@ -403,8 +408,12 @@ error_code _dragondos_write(dragondos_path_id path, const void *buffer, u_int *s
 
 error_code _dragondos_ss_size(dragondos_path_id path, u_int size)
 {
-	error_code ec = _dd_writable_file(path);
+	error_code ec = _dd_refresh(path);
 
+	if (ec == 0)
+	{
+		ec = _dd_writable_file(path);
+	}
 	if (ec != 0)
 	{
 		return ec;
@@ -435,7 +444,11 @@ error_code _dragondos_ss_fd(dragondos_path_id path, const dragondos_file_stat *s
 		return EOS_BMODE;
 	}
 
-	ec = _dd_entry(path, path->entry_index, &entry);
+	ec = _dd_refresh(path);
+	if (ec == 0)
+	{
+		ec = _dd_entry(path, path->entry_index, &entry);
+	}
 	if (ec != 0)
 	{
 		return ec;

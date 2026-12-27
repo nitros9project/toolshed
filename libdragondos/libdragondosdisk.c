@@ -209,3 +209,41 @@ error_code _dd_flush(dragondos_path_id path)
 	}
 	return 0;
 }
+
+/* Read the directory track again when it is next needed, but for changes not
+   yet written, as other paths to the image may have changed it.  One of them
+   may have the same file, so its size is found again.  EOS_PNNF says the file
+   has been deleted. */
+error_code _dd_refresh(dragondos_path_id path)
+{
+	dragondos_dir_entry *entry;
+	error_code ec;
+	u_int i;
+
+	for (i = 0; i < DRAGONDOS_TRACK_SECTORS; i++)
+	{
+		if (!path->track_dirty[i])
+		{
+			path->track_loaded[i] = 0;
+		}
+	}
+	if (path->israw)
+	{
+		return 0;
+	}
+	if (_diskimage_file_deleted(path->disk))
+	{
+		return EOS_PNNF;
+	}
+
+	ec = _dd_entry(path, path->entry_index, &entry);
+	if (ec != 0)
+	{
+		return ec;
+	}
+	if (entry->flags & (DRAGONDOS_FLAG_DELETED | DRAGONDOS_FLAG_CONTINUATION))
+	{
+		return EOS_PNNF;
+	}
+	return _dd_file_size(path, &path->filesize);
+}

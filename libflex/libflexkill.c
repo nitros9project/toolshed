@@ -35,6 +35,7 @@ static error_code open_file(flex_path_id *path, const char *pathlist)
 		return _fx_close_image(new_path, ec);
 	}
 
+	_fx_set_file(new_path);
 	*path = new_path;
 	return 0;
 }
@@ -57,6 +58,10 @@ error_code _flex_kill(const char *pathlist)
 	sectors = _flex_entry_sectors(&path->entry);
 	path->entry.filename[0] = 0xFF;
 	ec = _fx_write_entry(path, path->entry_track, path->entry_sector, path->entry_slot, &path->entry);
+	if (ec == 0)
+	{
+		_diskimage_delete_file(path->disk);
+	}
 	if (ec == 0 && sectors != 0)
 	{
 		ec = _fx_release(path, path->entry.start_track, path->entry.start_sector,
