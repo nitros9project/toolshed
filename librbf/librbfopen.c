@@ -548,6 +548,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 
 	free(tmppathlist);
 
+	_diskimage_set_file((*path)->disk, (*path)->pl_fd_lsn);
 
 	return 0;
 }
@@ -658,10 +659,11 @@ static error_code _os9_truncate_seg_list(os9_path_id path)
 
 
 	/* 2. Get the file descriptor sector for this file in memory. If it is
-	 * missing, nothing done with the path could have changed the file.
+	 * missing, nothing done with the path could have changed the file.  If
+	 * the file has been deleted, its clusters were freed then.
 	 */
 
-	if (_os9_lsn_get(path, path->pl_fd_lsn, 0, &fd_sector, sizeof(fd_stats)) != 0)
+	if (_os9_get_file_fd(path, &fd_sector, sizeof(fd_stats)) != 0)
 	{
 		return 0;
 	}

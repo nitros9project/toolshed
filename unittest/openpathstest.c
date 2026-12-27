@@ -374,22 +374,21 @@ void test_reader_sees_file_grow()
 }
 
 /* A path to a file that has been deleted doesn't read or write the space, or
-   the directory entry, that another file has since been given.  OS-9's keeps
-   to the file descriptor's sector, whatever that now is. */
+   the directory entry or file descriptor, that another file has since been
+   given.  Closing it leaves that file alone too. */
 void test_deleted_while_open()
 {
-	static const _path_type by_entry[] = { DECB, DRAGONDOS, FLEX };
 	size_t t;
 
-	for (t = 0; t < sizeof(by_entry) / sizeof(by_entry[0]); t++)
+	for (t = 0; t < TYPES; t++)
 	{
 		coco_path_id a, b, reader;
 		u_char data[16];
 		u_int size, before = 0, after = 0;
 		int i;
 
-		STEP(make_disk(by_entry[t], DISKIMAGE_RAW));
-		STEP(free_space(by_entry[t], &before));
+		STEP(make_disk(types[t], DISKIMAGE_RAW));
+		STEP(free_space(types[t], &before));
 		STEP(create(&a, names[0]));
 		STEP(put(a, 0, 'A', CHUNK));
 		ASSERT_EC(0, _coco_open(&reader, (char *) names[0], FAM_READ));
@@ -397,6 +396,7 @@ void test_deleted_while_open()
 
 		size = sizeof(data);
 		ASSERT_EC(EOS_PNNF, _coco_read(reader, data, &size));
+		ASSERT_EQUALS(0, size);
 
 		STEP(create(&b, names[1]));
 		for (i = 0; i < CHUNKS; i++)
@@ -408,8 +408,14 @@ void test_deleted_while_open()
 		{
 			size = sizeof(data);
 			ASSERT_EC(EOS_PNNF, _coco_read(reader, data, &size));
+			ASSERT_EQUALS(0, size);
 			size = sizeof(data);
 			ASSERT_EC(EOS_PNNF, _coco_write(a, data, &size));
+			ASSERT_EQUALS(0, size);
+			size = sizeof(data);
+			ASSERT_EC(EOS_PNNF, _coco_readln(reader, data, &size));
+			ASSERT_EQUALS(0, size);
+			ASSERT_EC(EOS_PNNF, _coco_gs_size(reader, &size));
 		}
 		ASSERT_EC(0, _coco_close(reader));
 		ASSERT_EC(0, _coco_close(a));
@@ -417,9 +423,57 @@ void test_deleted_while_open()
 
 		STEP(check(names[1], 'B', CHUNK * CHUNKS));
 		ASSERT_EC(0, _coco_delete((char *) names[1]));
-		STEP(free_space(by_entry[t], &after));
+		STEP(free_space(types[t], &after));
 		ASSERT_EQUALS(before, after);
 	}
+	remove(IMAGE);
+}
+
+/* Deleting an OS-9 file with another link to it leaves the file. */
+void test_os9_linked_file_deleted()
+{
+	coco_path_id a, reader;
+	fd_stats fd;
+	u_char data[16];
+	u_int size = sizeof(data);
+
+	STEP(make_disk(OS9, DISKIMAGE_RAW));
+	STEP(create(&a, names[0]));
+	STEP(put(a, 0, 'A', CHUNK));
+	ASSERT_EC(0, _os9_gs_fd(a->path.os9, sizeof(fd), &fd));
+	fd.fd_lnk = 2;
+	ASSERT_EC(0, _os9_ss_fd(a->path.os9, sizeof(fd), &fd));
+	ASSERT_EC(0, _coco_close(a));
+
+	ASSERT_EC(0, _coco_open(&reader, (char *) names[0], FAM_READ));
+	ASSERT_EC(0, _coco_delete((char *) names[0]));
+	ASSERT_EC(0, _coco_read(reader, data, &size));
+	ASSERT_EQUALS(sizeof(data), size);
+	ASSERT_EQUALS('A', data[0]);
+	ASSERT_EC(0, _coco_close(reader));
+	remove(IMAGE);
+}
+
+/* An OS-9 path to a deleted file has spare clusters to give back when it is
+   closed, and must not take them from the file that has its descriptor. */
+void test_os9_deleted_then_closed()
+{
+	coco_path_id a, b;
+	u_int before = 0, during = 0;
+
+	STEP(make_disk(OS9, DISKIMAGE_RAW));
+	STEP(create(&a, names[0]));
+	STEP(put(a, 0, 'A', CHUNK));
+	ASSERT_EC(0, _coco_delete((char *) names[0]));
+	STEP(create(&b, names[1]));
+	STEP(put(b, 0, 'B', 300));
+	STEP(free_space(OS9, &before));
+	ASSERT_EC(0, _coco_close(a));
+	STEP(free_space(OS9, &during));
+	ASSERT_EQUALS(before, during);
+	STEP(put(b, 300, 'B', 1000));
+	ASSERT_EC(0, _coco_close(b));
+	STEP(check(names[1], 'B', 1300));
 	remove(IMAGE);
 }
 
@@ -481,6 +535,8 @@ int main()
 	RUN(test_os9_large_bitmap);
 	RUN(test_reader_sees_file_grow);
 	RUN(test_deleted_while_open);
+	RUN(test_os9_linked_file_deleted);
+	RUN(test_os9_deleted_then_closed);
 	RUN(test_renamed_while_open);
 	return TEST_REPORT();
 }

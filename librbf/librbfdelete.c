@@ -260,6 +260,8 @@ error_code _os9_delete(char *pathlist)
 				_os9_delbit(parent_path->bitmap,
 					    int3(dentry.lsn) /
 					    parent_path->spc, 1);
+
+				_diskimage_delete_file_at(parent_path->disk, int3(dentry.lsn));
 			}
 
 
