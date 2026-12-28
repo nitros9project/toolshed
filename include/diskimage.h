@@ -278,9 +278,11 @@ error_code _diskimage_close(diskimage_id disk);
 /* A filesystem names the file a disk image was opened for, by where its
    directory entry is, so that deleting the file can be told from renaming it
    when another file is given the entry.  _diskimage_delete_file tells the other
-   opens of the same pathname in this program that have the file. */
+   opens of the same pathname in this program that have the file, and
+   _diskimage_delete_file_at does so for a file that isn't the image's own. */
 void _diskimage_set_file(diskimage_id disk, long long file);
 void _diskimage_delete_file(diskimage_id disk);
+void _diskimage_delete_file_at(diskimage_id disk, long long file);
 int _diskimage_file_deleted(diskimage_id disk);
 
 /* Set or clear the write protect flag of a DMK, HFE, SDF or VDK image.  Raw and JVC

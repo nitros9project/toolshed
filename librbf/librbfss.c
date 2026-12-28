@@ -39,6 +39,11 @@ error_code _os9_ss_fd(os9_path_id path, int count, fd_stats * fdbuf)
 	error_code ec = 0;
 	int size;
 
+	if (_diskimage_file_deleted(path->disk))
+	{
+		return EOS_PNNF;
+	}
+
 	{
 		/* write the file descriptor sector */
 		size = sizeof(fd_stats);

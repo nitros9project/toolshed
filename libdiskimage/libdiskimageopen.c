@@ -614,11 +614,20 @@ void _diskimage_set_file(diskimage_id disk, long long file)
 
 void _diskimage_delete_file(diskimage_id disk)
 {
+	if (disk->file_set)
+	{
+		_diskimage_delete_file_at(disk, disk->file);
+	}
+}
+
+
+void _diskimage_delete_file_at(diskimage_id disk, long long file)
+{
 	diskimage_id other;
 
 	for (other = open_disks; other != NULL; other = other->next)
 	{
-		if (other != disk && disk->file_set && other->file_set && other->file == disk->file &&
+		if (other != disk && other->file_set && other->file == file &&
 		    strcmp(other->pathname, disk->pathname) == 0)
 		{
 			other->file_deleted = 1;

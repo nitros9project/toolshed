@@ -13,6 +13,18 @@
 #include "cococonv.h"
 
 
+error_code _os9_get_file_fd(os9_path_id path, void *fdbuf, u_int size)
+{
+	if (_diskimage_file_deleted(path->disk))
+	{
+		return EOS_PNNF;
+	}
+
+	return _os9_lsn_get(path, path->pl_fd_lsn, 0, fdbuf, size);
+}
+
+
+
 error_code _os9_gs_attr(os9_path_id path, int *perms)
 {
 	error_code ec = 0;
@@ -71,7 +83,7 @@ error_code _os9_gs_fd(os9_path_id path, int count, fd_stats * fdbuf)
 		size = count;
 	}
 
-	ec = _os9_lsn_get(path, path->pl_fd_lsn, 0, fdbuf, size);
+	ec = _os9_get_file_fd(path, fdbuf, size);
 
 
 	return ec;

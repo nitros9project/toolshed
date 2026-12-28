@@ -83,7 +83,7 @@ error_code _os9_read(os9_path_id path, void *buffer, u_int * size)
 
 	/* 2. Read the file descriptor sector */
 
-	ec = _os9_lsn_get(path, path->pl_fd_lsn, 0, &fd_sector, sizeof(fd_stats));
+	ec = _os9_get_file_fd(path, &fd_sector, sizeof(fd_stats));
 
 	if (ec != 0)
 	{
