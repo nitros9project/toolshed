@@ -33,4 +33,7 @@ int cflex_disk_pathlist(const char *disk, char *pathlist, size_t size);
    printed as spaces when pad is set, or not at all. */
 void cflex_print_field(const unsigned char *field, int length, int pad);
 
+/* Print a date with all four digits of the year.  One never set is zeros. */
+void cflex_print_date(unsigned int month, unsigned int day, unsigned int year);
+
 #endif	/* _CFLEX_H */

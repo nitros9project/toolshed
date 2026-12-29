@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <toolshed.h>
+#include <flexpath.h>
 
 #include "cflex.h"
 
@@ -39,4 +40,14 @@ void cflex_print_field(const unsigned char *field, int length, int pad)
 			printf("\\%o", field[i]);
 		}
 	}
+}
+
+
+void cflex_print_date(unsigned int month, unsigned int day, unsigned int year)
+{
+	if (month != 0 || day != 0 || year != 0)
+	{
+		year = _flex_full_year(year);
+	}
+	printf("%02u/%02u/%04u", month, day, year);
 }

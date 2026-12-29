@@ -206,7 +206,7 @@ static void test_copy_keeps_random_and_dates(void)
 	ASSERT_MEM_EQUALS(data, back, 1764);
 	ASSERT_RUN(0, FLEXCMD "dir " TEST_DMK CAPTURE);
 	read_output();
-	ASSERT("the copy is listed as random", strstr(output, "\nERRORS   SYS      9  .D.. R  10/03/80") != NULL);
+	ASSERT("the copy is listed as random", strstr(output, "\nERRORS   SYS      9  .D.. R  10/03/1980\n") != NULL);
 
 	/* A copy over a file there is still made random, and never left half made. */
 	ASSERT_RUN(EOS_FAE, SOURCE_DATES "copy " TEST_IMAGE ",ERRORS.SYS " TEST_DMK ",ERRORS.SYS" QUIET);
@@ -246,7 +246,56 @@ static void test_copy_keeps_random_and_dates(void)
 	ASSERT_RUN(0, SDE "dskinit " TEST_IMAGE);
 	ASSERT_RUN(0, FLEXCMD "dir " TEST_IMAGE CAPTURE);
 	read_output();
-	ASSERT("the volume is dated in UTC", strstr(output, "Created: 11/14/23") != NULL);
+	ASSERT("the volume is dated in UTC", strstr(output, "Created: 11/14/2023\n") != NULL);
+	clean_up();
+}
+
+/* The year byte is the year less 1900, or a year of the century.  Either is
+   listed as four digits. */
+static void test_years(void)
+{
+	static const struct
+	{
+		u_int month, day, year;
+		const char *shown;
+	} dates[] = {
+		{12, 29, 126, "12/29/2026\n"},
+		{12, 29, 26, "12/29/2026\n"},
+		{1, 1, 100, "01/01/2000\n"},
+		{1, 1, 0, "01/01/2000\n"},
+		{12, 31, 99, "12/31/1999\n"},
+		{12, 31, 69, "12/31/2069\n"},
+		{1, 1, 70, "01/01/1970\n"},
+		{0, 0, 0, "00/00/0000\n"}
+	};
+	flex_path_id path;
+	flex_file_stat stat;
+	char expected[80];
+	u_int i;
+
+	clean_up();
+	ASSERT_RUN(0, FLEXCMD "dskinit " TEST_IMAGE);
+	make_random_file(TEST_IMAGE ",DATED.SYS", 100);
+	for (i = 0; i < sizeof(dates) / sizeof(dates[0]); i++)
+	{
+		ASSERT_EC(0, _flex_open(&path, TEST_IMAGE ",DATED.SYS", FAM_READ | FAM_WRITE));
+		ASSERT_EC(0, _flex_gs_fd(path, &stat));
+		stat.month = dates[i].month;
+		stat.day = dates[i].day;
+		stat.year = dates[i].year;
+		ASSERT_EC(0, _flex_ss_fd(path, &stat));
+		ASSERT_EC(0, _flex_close(path));
+
+		ASSERT_RUN(0, FLEXCMD "dir " TEST_IMAGE CAPTURE);
+		read_output();
+		snprintf(expected, sizeof(expected), ".D.. R  %s", dates[i].shown);
+		ASSERT("dir shows the whole year", strstr(output, expected) != NULL);
+
+		ASSERT_RUN(0, FLEXCMD "fstat " TEST_IMAGE ",DATED.SYS" CAPTURE);
+		read_output();
+		snprintf(expected, sizeof(expected), "  Date               : %s", dates[i].shown);
+		ASSERT("fstat shows the whole year", strstr(output, expected) != NULL);
+	}
 	clean_up();
 }
 
@@ -741,6 +790,7 @@ int main(void)
 	RUN(test_dsave_odd_names);
 	RUN(test_dsave_clashing_names);
 	RUN(test_copy_keeps_random_and_dates);
+	RUN(test_years);
 	RUN(test_gen);
 	RUN(test_other_tools);
 	return TEST_REPORT();

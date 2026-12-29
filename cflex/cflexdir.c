@@ -62,7 +62,9 @@ static error_code do_dir(char *disk)
 		putchar('.');
 		cflex_print_field((const u_char *)&sir.volume_name[8], 3, 0);
 	}
-	printf("  Number: %u  Created: %02u/%02u/%02u\n\n", sir.volume_number, sir.month, sir.day, sir.year);
+	printf("  Number: %u  Created: ", sir.volume_number);
+	cflex_print_date(sir.month, sir.day, sir.year);
+	printf("\n\n");
 
 	while ((ec = _flex_readdir(path, &entry)) != EOS_EOF)
 	{
@@ -88,7 +90,9 @@ static error_code do_dir(char *disk)
 		cflex_print_field(entry.file_extension, 3, 1);
 		printf("  %5u  ", sectors);
 		print_attributes(entry.attributes, entry.random);
-		printf("  %02u/%02u/%02u\n", entry.month, entry.day, entry.year);
+		printf("  ");
+		cflex_print_date(entry.month, entry.day, entry.year);
+		putchar('\n');
 		used += sectors;
 		files++;
 	}

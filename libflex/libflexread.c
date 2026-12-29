@@ -244,6 +244,11 @@ error_code _flex_gs_eof(flex_path_id path)
 	return path->filepos >= file_size(path) ? EOS_EOF : 0;
 }
 
+u_int _flex_full_year(u_int year)
+{
+	return year < 70 ? year + 2000 : year + 1900;
+}
+
 error_code _flex_gs_fd(flex_path_id path, flex_file_stat *stat)
 {
 	error_code ec;
