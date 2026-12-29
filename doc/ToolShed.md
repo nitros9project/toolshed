@@ -651,7 +651,6 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 <tr><td>-c</td><td>don't display ASCII character data</td></tr>
 <tr><td>-e</td><td>dump output in C format</td></tr>
 <tr><td>-t</td><td>don't display header</td></tr>
-<tr><td>-h</td><td>don't display header (deprecated, use -t)</td></tr>
 <tr><td>-l</td><td>don't display line label/count</td></tr>
 <tr><td>-z</td><td>decode DECB or Dragon DOS binary</td></tr>
 </table>
@@ -1168,15 +1167,41 @@ Copying a file from a Disk BASIC disk image to the host:
 
 This command is intended for Disk BASIC disk images only.
 
+#### Options
+<table>
+<tr><td>-u=display</td><td>show names as a Color Computer does, in Unicode: vdg, vdg-t1-inverse, vdg-t1-lc, gime-vdg-inverse, gime-vdg-lc or gime-hr</td></tr>
+</table>
+
 #### Description
 
 The dir command displays the directory of a Disk BASIC disk image.
+
+A name can hold bytes that aren't ASCII, such as the block graphics some disks draw pictures with in their directory. They are normally shown as a backslash and an octal number. With -u, they are shown as Disk BASIC's own DIR command shows them. The same byte looks different on different machines, so -u takes the display to follow:
+
+<table>
+<tr><td>vdg</td><td>Color Computer 1 or 2, with a 6847</td></tr>
+<tr><td>vdg-t1-inverse</td><td>Color Computer 2 with a 6847T1, lowercase off</td></tr>
+<tr><td>vdg-t1-lc</td><td>Color Computer 2 with a 6847T1, lowercase on</td></tr>
+<tr><td>gime-vdg-inverse</td><td>Color Computer 3 with 32 columns, lowercase off</td></tr>
+<tr><td>gime-vdg-lc</td><td>Color Computer 3 with 32 columns, lowercase on</td></tr>
+<tr><td>gime-hr</td><td>Color Computer 3 with 40 or 80 columns</td></tr>
+</table>
+
+A 6847 has no lowercase, and shows it as inverse capitals. A 6847T1, and a Color Computer 3 with 32 columns, do the same as BASIC sets them up, but a program can turn their lowercase on. So vdg, vdg-t1-inverse and gime-vdg-inverse show the same characters, as do vdg-t1-lc and gime-vdg-lc.
+
+On a terminal, block graphics are in color, and inverse capitals are in inverse video. In a file or a pipe there is no color, and inverse capitals are given as the lowercase they stand for. The terminal needs to use UTF-8. Control characters, which Disk BASIC doesn't show, are still given in octal.
+
+Names shown with -u can't be typed back as the name of a file to another command.
 
 #### Examples
 
 Displaying a directory
 
     decb dir decb.dsk,
+
+Displaying a directory as a Color Computer 1 or 2 would
+
+    decb dir -u=vdg decb.dsk,
 
 ---
 
@@ -1267,7 +1292,6 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 <tr><td>-c</td><td>don't display ASCII character data</td></tr>
 <tr><td>-e</td><td>dump output in C format</td></tr>
 <tr><td>-t</td><td>don't display header</td></tr>
-<tr><td>-h</td><td>don't display header (deprecated, use -t)</td></tr>
 <tr><td>-l</td><td>don't display line label/count</td></tr>
 <tr><td>-z</td><td>decode DECB or Dragon DOS binary</td></tr>
 </table>
@@ -1581,7 +1605,6 @@ This command will work on Disk BASIC, RBF disk image files and Cassette files as
 <tr><td>-c</td><td>don't display ASCII character data</td></tr>
 <tr><td>-e</td><td>dump output in C format</td></tr>
 <tr><td>-t</td><td>don't display header</td></tr>
-<tr><td>-h</td><td>don't display header (deprecated, use -t)</td></tr>
 <tr><td>-l</td><td>don't display line label/count</td></tr>
 <tr><td>-z</td><td>decode DECB or Dragon DOS binary</td></tr>
 </table>
@@ -2193,7 +2216,6 @@ The tracks of a DMK, HFE or SDF image are laid out like a disk formatted by Drag
     -c        don't display ASCII character data
     -e        dump output in C format
     -t        don't display header
-    -h        don't display header (deprecated, use -t)
     -l        don't display line label/count
     -z        decode DECB or Dragon DOS binary
 

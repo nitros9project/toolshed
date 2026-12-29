@@ -14,7 +14,7 @@
 #include "cocotypes.h"
 #include "decbpath.h"
 
-static int do_dir(char **argv, char *p);
+static int do_dir(char **argv, char *p, coco_display display);
 
 
 /* Help Message */
@@ -22,6 +22,13 @@ static char const *const helpMessage[] = {
 	"Syntax: dir {[<opts>]} {<dir> [<...>]} {[<opts>]}\n",
 	"Usage:  Display the contents of a directory.\n",
 	"Options:\n",
+	"     -u=<display>  show names as a Color Computer does, in Unicode:\n",
+	"          vdg               CoCo 1 or 2\n",
+	"          vdg-t1-inverse    CoCo 2 with a 6847T1, lowercase off\n",
+	"          vdg-t1-lc         CoCo 2 with a 6847T1, lowercase on\n",
+	"          gime-vdg-inverse  CoCo 3, 32 columns, lowercase off\n",
+	"          gime-vdg-lc       CoCo 3, 32 columns, lowercase on\n",
+	"          gime-hr           CoCo 3, 40 or 80 columns\n",
 	NULL
 };
 
@@ -31,6 +38,7 @@ int decbdir(int argc, char *argv[])
 	error_code ec = 0;
 	char *p = NULL;
 	int i;
+	coco_display display = COCO_DISPLAY_NONE;
 
 
 	if (argv[1] == NULL)
@@ -54,6 +62,21 @@ int decbdir(int argc, char *argv[])
 					show_help(helpMessage);
 					return 0;
 
+				case 'u':
+					if (*(++p) == '=')
+					{
+						p++;
+					}
+					display = _coco_display_from_name(p);
+					if (display == COCO_DISPLAY_NONE)
+					{
+						fprintf(stderr, "%s: -u needs a display: vdg, vdg-t1-inverse, vdg-t1-lc, "
+							"gime-vdg-inverse, gime-vdg-lc or gime-hr\n", argv[0]);
+						return (EOS_IA);
+					}
+					p += strlen(p) - 1;
+					break;
+
 				default:
 					fprintf(stderr,
 						"%s: unknown option '%c'\n",
@@ -76,7 +99,7 @@ int decbdir(int argc, char *argv[])
 			p = argv[i];
 		}
 
-		ec = do_dir(argv, p);
+		ec = do_dir(argv, p, display);
 
 		if (ec != 0)
 		{
@@ -114,9 +137,41 @@ static void print_escaped(const u_char *text, int length)
 }
 
 
+/* Print a name as Disk BASIC shows it on a display, or escaped if none was
+   asked for. */
+static void print_name(const u_char *name, int length, coco_display display, int terminal)
+{
+	int i;
+
+	for (i = 0; i < length; i++)
+	{
+		int code = display == COCO_DISPLAY_NONE ? -1 : _decb_screen_code(display, name[i]);
+		coco_glyph glyph;
+		char text[COCO_GLYPH_TEXT_MAX];
+
+		if (code != -1)
+		{
+			glyph = _coco_screen_glyph(display, code);
+		}
+
+		/* A control character has no glyph.  An inverse one can only be
+		   told from a normal one on a terminal, so elsewhere it is left
+		   as the lowercase it stands for. */
+		if (code == -1 || (glyph.inverse && !terminal))
+		{
+			print_escaped(name + i, 1);
+			continue;
+		}
+
+		_coco_glyph_text(&glyph, terminal, text, sizeof(text));
+		fputs(text, stdout);
+	}
+}
+
+
 /* Entries that can't be sized don't stop the rest being listed.  The first
    error is returned once all that can be reported has been. */
-static int do_dir(char **argv, char *p)
+static int do_dir(char **argv, char *p, coco_display display)
 {
 	error_code ec = 0;
 	error_code first_error = 0;
@@ -126,6 +181,7 @@ static int do_dir(char **argv, char *p)
 	decb_dir_entry de;
 	char *colon;
 	int length;
+	int terminal = 0;
 
 
 	/* 1. If a comma isn't present in the string, then add it so that the path is opened as a non-native path. */
@@ -169,13 +225,19 @@ static int do_dir(char **argv, char *p)
 	}
 
 
+	if (display != COCO_DISPLAY_NONE)
+	{
+		terminal = _coco_terminal_start();
+	}
+
+
 	/* 4. Obtain HDB-DOS disk name, if any.  Nothing promises it ends. */
 
 	ec = _decb_gs_sector(path, 17, 17, (char *) sector);
 
 	if (ec == 0 && sector[0] != 0xFF)
 	{
-		print_escaped(sector, (int) strnlen((char *) sector, sizeof(sector)));
+		print_name(sector, (int) strnlen((char *) sector, sizeof(sector)), display, terminal);
 		putchar('\n');
 	}
 
@@ -219,9 +281,9 @@ static int do_dir(char **argv, char *p)
 			break;
 		}
 
-		print_escaped(de.filename, 8);
+		print_name(de.filename, 8, display, terminal);
 		putchar(' ');
-		print_escaped(de.file_extension, 3);
+		print_name(de.file_extension, 3, display, terminal);
 
 		/* Sizes of the files come from the FAT, whose chains may loop. */
 
@@ -248,6 +310,11 @@ static int do_dir(char **argv, char *p)
 	}
 
 	/* reached end of directory: success, unless something could not be listed */
+
+	if (display != COCO_DISPLAY_NONE)
+	{
+		_coco_terminal_end();
+	}
 
 	_decb_close(path);
 

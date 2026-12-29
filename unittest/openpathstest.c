@@ -477,6 +477,41 @@ void test_os9_deleted_then_closed()
 	remove(IMAGE);
 }
 
+/* Creating a Disk BASIC file again erases the one there, whose directory entry
+   the new file is then given.  Paths to the old file must not use the new one,
+   also when the name is cut to fit the entry. */
+void test_replaced_while_open()
+{
+	static const char *const again[] = { IMAGE ",A.DAT", IMAGE ",A.DATA" };
+	size_t t;
+
+	for (t = 0; t < sizeof(again) / sizeof(again[0]); t++)
+	{
+		coco_path_id a, b, reader;
+		u_char data[16];
+		u_int size;
+
+		STEP(make_disk(DECB, DISKIMAGE_RAW));
+		STEP(create(&a, names[0]));
+		STEP(put(a, 0, 'A', CHUNK));
+		ASSERT_EC(0, _coco_open(&reader, (char *) names[0], FAM_READ));
+
+		STEP(create(&b, again[t]));
+		STEP(put(b, 0, 'B', CHUNK));
+
+		size = sizeof(data);
+		ASSERT_EC(EOS_PNNF, _coco_read(reader, data, &size));
+		size = sizeof(data);
+		ASSERT_EC(EOS_PNNF, _coco_write(a, data, &size));
+		ASSERT_EC(0, _coco_close(reader));
+		ASSERT_EC(0, _coco_close(a));
+		ASSERT_EC(0, _coco_close(b));
+
+		STEP(check(names[0], 'B', CHUNK));
+	}
+	remove(IMAGE);
+}
+
 /* A renamed file is still the same file. */
 void test_renamed_while_open()
 {
@@ -535,6 +570,7 @@ int main()
 	RUN(test_os9_large_bitmap);
 	RUN(test_reader_sees_file_grow);
 	RUN(test_deleted_while_open);
+	RUN(test_replaced_while_open);
 	RUN(test_os9_linked_file_deleted);
 	RUN(test_os9_deleted_then_closed);
 	RUN(test_renamed_while_open);

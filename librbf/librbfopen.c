@@ -497,6 +497,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 	 * Note that we only check for owner read/write/dir permissions
 	 * and ignore whether the user on the host OS has the same UID
 	 * as the file's creator.  Those checks may come later.
+	 * FAM_ATTRIBUTES opens the file or directory whatever they are.
 	 */
 
 	{
@@ -528,8 +529,8 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 			mode & (fd_sector.
 				fd_att & (FAM_DIR | FAM_READ | FAM_WRITE));
 
-		if (andresult != mode
-		    || ((fd_sector.fd_att & FAM_DIR) != (mode & FAM_DIR)))
+		if ((mode & FAM_ATTRIBUTES) == 0 && (andresult != mode
+		    || ((fd_sector.fd_att & FAM_DIR) != (mode & FAM_DIR))))
 		{
 			free(tmppathlist);
 

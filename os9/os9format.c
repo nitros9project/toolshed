@@ -450,9 +450,14 @@ int os9format(int argc, char **argv)
 					int asked = firstSector[side] >= 0 ? firstSector[side] :
 									   defaultFirstSector;
 
+					sideFirstSector[side] = records_number ? (u_int)asked : 1;
+
 					/* Track 0 is the only short one, so a track's worth of
-					 * numbers is sectors per track, on either side. */
-					if ((u_int)asked + (u_int)sectorsPerTrack - 1 > 255)
+					 * numbers is sectors per track, on either side.  A raw
+					 * hard disk image can have more than 255, as nothing
+					 * there numbers them. */
+					if (disk_format != DISKIMAGE_RAW &&
+					    sideFirstSector[side] + (u_int)sectorsPerTrack - 1 > 255)
 					{
 						fprintf(stderr,
 							"%s: '%s' would number a track's sectors past 255\n",
@@ -460,8 +465,6 @@ int os9format(int argc, char **argv)
 
 						return (EOS_SECT);
 					}
-
-					sideFirstSector[side] = records_number ? (u_int)asked : 1;
 				}
 
 				/* A container that means nothing by a sector number leaves it to

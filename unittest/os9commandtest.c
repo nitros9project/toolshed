@@ -2176,6 +2176,74 @@ void test_os9_format_first_sector()
 	ASSERT_EQUALS(0, image_exists("test_fs.dmk"));
 }
 
+/* A hard disk image's sectors have no numbers within a track, so a track may
+   have more of them than a sector number can count. */
+void test_os9_format_long_tracks()
+{
+	/* 257, 65537, 524287 and 257 sectors in each track. */
+	static const char *const sizes[] = { "-l514", "-l65537", "-l524287", "-l524280" };
+	static u_char track[16 * 256], copy[16 * 256];
+	char command[128];
+	char output[4096];
+	int status;
+	size_t i, got;
+	FILE *fp;
+
+	for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+	{
+		int length = snprintf(command, sizeof(command), "format -q %s test_long.dsk", sizes[i]);
+
+		ASSERT("the command fits", length > 0 && length < (int) sizeof(command));
+		remove("test_long.dsk");
+		status = format_command(command, output, sizeof(output));
+		ASSERT_EQUALS(0, status);
+		ASSERT_STRING_EQUALS("", output);
+	}
+
+	/* The last one can be used. */
+	write_filled("test_long_track.bin", 0x4F, sizeof(track));
+	ASSERT_EC(0, system("../os9/os9 copy test_long_track.bin test_long.dsk,FILE > /dev/null 2>&1"));
+	ASSERT_EC(0, system("../os9/os9 gen -t=test_long_track.bin test_long.dsk > /dev/null 2>&1"));
+	ASSERT_EC(0, system("../os9/os9 copy test_long.dsk,FILE test_long_out.bin > /dev/null 2>&1"));
+
+	memset(track, 0x4F, sizeof(track));
+	fp = fopen("test_long_out.bin", "rb");
+	ASSERT("the file is copied back", fp != NULL);
+	got = fread(copy, 1, sizeof(copy), fp);
+	fclose(fp);
+	ASSERT_EQUALS(sizeof(copy), got);
+	ASSERT_MEM_EQUALS(track, copy, sizeof(track));
+
+	/* A hard disk's kernel track is at LSN 612. */
+	fp = fopen("test_long.dsk", "rb");
+	ASSERT("open the image", fp != NULL);
+	fseek(fp, 612 * 256L, SEEK_SET);
+	got = fread(copy, 1, sizeof(copy), fp);
+	fclose(fp);
+	ASSERT_EQUALS(sizeof(copy), got);
+	ASSERT_MEM_EQUALS(track, copy, sizeof(track));
+
+	status = format_command("dcheck test_long.dsk", output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT("the disk is intact", strstr(output, "file structure is intact") != NULL);
+
+	/* A format that numbers the sectors still can't have such a track. */
+	remove("test_long.jvc");
+	status = format_command("format -q -l514 test_long.jvc", output, sizeof(output));
+	ASSERT_EQUALS(EOS_SECT, status);
+	ASSERT("the refusal names the limit", strstr(output, "past 255") != NULL);
+	ASSERT_EQUALS(0, image_exists("test_long.jvc"));
+	remove("test_long.vdk");
+	status = format_command("format -q -l514 test_long.vdk", output, sizeof(output));
+	ASSERT_EQUALS(EOS_SECT, status);
+	ASSERT("the refusal names the limit", strstr(output, "past 255") != NULL);
+	ASSERT_EQUALS(0, image_exists("test_long.vdk"));
+
+	remove("test_long.dsk");
+	remove("test_long_track.bin");
+	remove("test_long_out.bin");
+}
+
 void test_os9_format_numbering_defaults()
 {
 	char output[4096];
@@ -3935,6 +4003,86 @@ void test_os9_copy_source_date_epoch()
 	ASSERT("unset, it is now", year >= 100);
 }
 
+#define ATTR_IMAGE	"test_os9_attr.dsk"
+
+static int attr_of(char *pathlist)
+{
+	coco_file_stat stat;
+
+	return _coco_gs_fd_pathlist(pathlist, &stat) == 0 ? stat.attributes : -1;
+}
+
+/* Permissions taken away can be given back, with attr and with the library,
+   but still keep the file from being opened. */
+void test_os9_attr_gives_permissions_back()
+{
+	char *names[] = {ATTR_IMAGE ",FILE", ATTR_IMAGE ",DIR"};
+	char command[256];
+	os9_path_id os9;
+	coco_path_id path;
+	u_int size = 5;
+	error_code ec;
+	int i;
+
+	remove(ATTR_IMAGE);
+	ec = system("../os9/os9 format -e " ATTR_IMAGE " > /dev/null 2>&1");
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_create(&os9, names[0], FAM_READ | FAM_WRITE, FAP_READ | FAP_WRITE);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_write(os9, "hello", &size);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_close(os9);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_makdir(names[1]);
+	ASSERT_EQUALS(0, ec);
+
+	for (i = 0; i < 2; i++)
+	{
+		int directory = i == 1 ? FAP_DIR : 0;
+		int attributes;
+
+		snprintf(command, sizeof(command), "../os9/os9 attr -q %s -nr -nw", names[i]);
+		ec = system(command);
+		ASSERT_EQUALS(0, ec);
+		attributes = attr_of(names[i]);
+		ASSERT_EQUALS(directory, attributes & (FAP_DIR | FAP_READ | FAP_WRITE));
+		ec = _coco_open(&path, names[i], FAM_READ | directory);
+		ASSERT_EQUALS(EOS_FNA, ec);
+		ec = _coco_open(&path, names[i], FAM_WRITE | directory);
+		ASSERT_EQUALS(EOS_FNA, ec);
+
+		snprintf(command, sizeof(command), "../os9/os9 attr -q %s -r -w", names[i]);
+		ec = system(command);
+		ASSERT_EQUALS(0, ec);
+		attributes = attr_of(names[i]);
+		ASSERT_EQUALS(directory | FAP_READ | FAP_WRITE, attributes & (FAP_DIR | FAP_READ | FAP_WRITE));
+
+		/* The library's permissions leave a directory a directory. */
+		ec = _coco_open(&path, names[i], FAM_WRITE | FAM_ATTRIBUTES);
+		ASSERT_EQUALS(0, ec);
+		ec = _coco_ss_attr(path, 0);
+		ASSERT_EQUALS(0, ec);
+		_coco_close(path);
+		attributes = attr_of(names[i]);
+		ASSERT_EQUALS(directory, attributes);
+		ec = _coco_open(&path, names[i], FAM_WRITE | FAM_ATTRIBUTES);
+		ASSERT_EQUALS(0, ec);
+		ec = _coco_ss_attr(path, FAP_READ | FAP_WRITE);
+		ASSERT_EQUALS(0, ec);
+		_coco_close(path);
+		attributes = attr_of(names[i]);
+		ASSERT_EQUALS(directory | FAP_READ | FAP_WRITE, attributes);
+	}
+
+	ec = _coco_gs_size_pathlist(names[0], &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(5, size);
+	ec = system("../os9/os9 dcheck " ATTR_IMAGE " > /dev/null 2>&1");
+	ASSERT_EQUALS(0, ec);
+	remove(ATTR_IMAGE);
+}
+
+
 int main()
 {
 	remove("test.dsk");
@@ -3957,6 +4105,7 @@ int main()
 	RUN(test_os9_commands_on_images_with_tracks);
 	RUN(test_os9_reveal_container_data);
 	RUN(test_os9_format_first_sector);
+	RUN(test_os9_format_long_tracks);
 	RUN(test_os9_format_numbering_defaults);
 	RUN(test_os9_format_error_paths);
 	RUN(test_os9_format_single_density);
@@ -4016,5 +4165,6 @@ int main()
 	RUN(test_os9_deldir_asks);
 	RUN(test_os9_dcheck_boot_tracks);
 	RUN(test_os9_copy_source_date_epoch);
+	RUN(test_os9_attr_gives_permissions_back);
 	return TEST_REPORT();
 }

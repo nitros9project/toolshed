@@ -14,6 +14,8 @@
 #include "cococonv.h"
 
 
+/* Set a file's permissions.  Whether it is a directory or single user is not a
+   permission, and stays as it is. */
 error_code _os9_ss_attr(os9_path_id path, int perms)
 {
 	error_code ec = 0;
@@ -24,7 +26,8 @@ error_code _os9_ss_attr(os9_path_id path, int perms)
 
 	if (ec == 0)
 	{
-		fdbuf.fd_att = perms;
+		fdbuf.fd_att = (fdbuf.fd_att & (FAP_DIR | FAP_SINGLE)) |
+			(perms & ~(FAP_DIR | FAP_SINGLE));
 		ec = _os9_ss_fd(path, sizeof(fd_stats), &fdbuf);
 	}
 

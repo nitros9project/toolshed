@@ -556,7 +556,7 @@ static int coco_chmod(const char *path, mode_t mode)
 	}
 
 	buff = dsk_path(path);
-	if ((ec = fuse_error(_coco_open(&p, buff, FAM_WRITE))) == 0)
+	if ((ec = fuse_error(_coco_open(&p, buff, FAM_WRITE | FAM_ATTRIBUTES))) == 0)
 	{
 		ec = fuse_error(_coco_ss_attr
 				      (p, UnixToCoCoPerms(mode)));

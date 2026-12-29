@@ -341,7 +341,7 @@ error_code _coco_gs_fd_pathlist(char *pathlist, coco_file_stat * statbuf)
 
 	/* Open a path to the pathlist */
 
-	ec = _coco_open(&path, pathlist, FAM_READ);
+	ec = _coco_open(&path, pathlist, FAM_READ | FAM_ATTRIBUTES);
 
 	if (ec != 0)
 	{
@@ -416,7 +416,7 @@ error_code _coco_gs_size_pathlist(char *pathlist, u_int * size)
 
 	/* Open a path to the pathlist */
 
-	ec = _coco_open(&path, pathlist, FAM_READ);
+	ec = _coco_open(&path, pathlist, FAM_READ | FAM_ATTRIBUTES);
 
 	if (ec != 0)
 	{

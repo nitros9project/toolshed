@@ -15,7 +15,6 @@ static char const *const helpMessage[] = {
 	"     -c    don't display ASCII character data\n",
 	"     -e    dump output in C format\n",
 	"     -t    don't display header\n",
-	"     -h    don't display header (DEPRECATED)\n",
 	"     -l    don't display line label/count\n",
 	"     -z    decode DECB or Dragon DOS binary\n",
 	NULL
@@ -175,9 +174,6 @@ int cocodump(int argc, char **argv)
 			{
 			case 'z': decb_binary = 1; break;
 			case 'h':
-				fprintf(stderr, "%s: warning: option -h is deprecated, use -t\n", argv[0]);
-				options.header = 0;
-				break;
 			case '?': show_help(helpMessage); return 0;
 			default:
 				fprintf(stderr, "%s: unknown option '%c'\n", argv[0], *p);
