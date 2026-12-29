@@ -117,6 +117,7 @@ error_code _dragondos_identify(const char *pathname, int *found)
 error_code _dragondos_open(dragondos_path_id *path, const char *pathlist, int mode)
 {
 	dragondos_path_id new_path;
+	dragondos_dir_entry *entry;
 	u_char name[11];
 	error_code ec = _dd_open_image(&new_path, pathlist, mode);
 
@@ -142,10 +143,15 @@ error_code _dragondos_open(dragondos_path_id *path, const char *pathlist, int mo
 		{
 			ec = _dd_file_size(new_path, &new_path->filesize);
 		}
+		if (ec == 0)
+		{
+			ec = _dd_entry(new_path, new_path->entry_index, &entry);
+		}
 		if (ec != 0)
 		{
 			return close_image(new_path, ec);
 		}
+		new_path->read_only = (entry->flags & DRAGONDOS_FLAG_PROTECTED) != 0;
 		_diskimage_set_file(new_path->disk, new_path->entry_index);
 	}
 

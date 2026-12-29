@@ -561,6 +561,51 @@ void test_sector_changed_by_another_open()
 	remove(IMAGE);
 }
 
+/* Protecting a file is for paths opened after that.  One already open to write
+   still can, whatever the filesystem. */
+static void protect_while_open(_path_type type)
+{
+	coco_path_id writer = NULL, other = NULL;
+	u_char byte = 0;
+	u_int size = 1;
+	error_code ec;
+
+	STEP(make_disk(type, DISKIMAGE_RAW));
+	STEP(create(&writer, names[0]));
+	STEP(put(writer, 0, 1, CHUNK));
+
+	ASSERT_EC(0, _coco_open(&other, (char *) names[0], FAM_WRITE | FAM_ATTRIBUTES));
+	ASSERT_EC(0, _coco_ss_attr(other, FAP_READ));
+	ASSERT_EC(0, _coco_close(other));
+
+	STEP(put(writer, CHUNK, 1, CHUNK));
+
+	/* OS-9 refuses to open it, and the others to write to it. */
+	ec = _coco_open(&other, (char *) names[0], RW);
+	if (type != OS9)
+	{
+		ASSERT_EQUALS(0, ec);
+		ec = _coco_write(other, &byte, &size);
+		ASSERT_EC(0, _coco_close(other));
+	}
+	ASSERT_EQUALS(EOS_FNA, ec);
+
+	ASSERT_EC(0, _coco_close(writer));
+	STEP(check(names[0], 1, CHUNK * 2));
+	if (type != OS9)
+	{
+		ASSERT_EC(EOS_FNA, _coco_delete((char *) names[0]));
+	}
+	remove(IMAGE);
+}
+
+static void test_protected_while_open(void)
+{
+	STEP(protect_while_open(OS9));
+	STEP(protect_while_open(DRAGONDOS));
+	STEP(protect_while_open(FLEX));
+}
+
 int main()
 {
 	RUN(test_sector_changed_by_another_open);
@@ -574,5 +619,6 @@ int main()
 	RUN(test_os9_linked_file_deleted);
 	RUN(test_os9_deleted_then_closed);
 	RUN(test_renamed_while_open);
+	RUN(test_protected_while_open);
 	return TEST_REPORT();
 }

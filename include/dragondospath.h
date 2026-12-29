@@ -101,6 +101,9 @@ typedef struct _dragondos_path_id
 	u_char		track_dirty[DRAGONDOS_TRACK_SECTORS];
 
 	u_int		entry_index;	/* directory entry of this file */
+	/* The file was protected when the path was opened, or by the path itself.
+	   Protection set by another path is for paths opened after it. */
+	int		read_only;
 	u_int		directory_entry_index;	/* next entry for _dragondos_readdir */
 	u_int		filepos;
 	u_int		filesize;

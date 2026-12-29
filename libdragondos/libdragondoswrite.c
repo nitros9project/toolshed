@@ -26,20 +26,11 @@
 
 error_code _dd_writable_file(dragondos_path_id path)
 {
-	dragondos_dir_entry *entry;
-	error_code ec;
-
 	if (path->israw || !(path->mode & FAM_WRITE))
 	{
 		return EOS_BMODE;
 	}
-
-	ec = _dd_entry(path, path->entry_index, &entry);
-	if (ec != 0)
-	{
-		return ec;
-	}
-	return (entry->flags & DRAGONDOS_FLAG_PROTECTED) ? EOS_FNA : 0;
+	return path->read_only ? EOS_FNA : 0;
 }
 
 /* Chain a new continuation entry onto a file's last entry. */
@@ -463,7 +454,12 @@ error_code _dragondos_ss_fd(dragondos_path_id path, const dragondos_file_stat *s
 		entry->flags &= (u_char)~DRAGONDOS_FLAG_PROTECTED;
 	}
 	_dd_entry_dirty(path, path->entry_index);
-	return _dd_flush(path);
+	ec = _dd_flush(path);
+	if (ec == 0)
+	{
+		path->read_only = stat->protected_file != 0;
+	}
+	return ec;
 }
 
 error_code _dragondos_ss_sector(dragondos_path_id path, u_int lsn, const void *buffer)

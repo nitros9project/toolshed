@@ -345,9 +345,10 @@ error_code _coco_gs_fd_pathlist(char *pathlist, coco_file_stat * statbuf)
 
 	if (ec != 0)
 	{
-		ec = _coco_open(&path, pathlist, FAM_READ | FAM_DIR);
+		/* It may be a directory.  If not, the first error says what is wrong:
+		   some filesystems refuse any name opened as a directory. */
 
-		if (ec != 0)
+		if (_coco_open(&path, pathlist, FAM_READ | FAM_DIR) != 0)
 		{
 			return ec;
 		}
@@ -419,9 +420,10 @@ error_code _coco_gs_size_pathlist(char *pathlist, u_int * size)
 
 	if (ec != 0)
 	{
-		ec = _coco_open(&path, pathlist, FAM_READ | FAM_DIR);
+		/* It may be a directory.  If not, the first error says what is wrong:
+		   some filesystems refuse any name opened as a directory. */
 
-		if (ec != 0)
+		if (_coco_open(&path, pathlist, FAM_READ | FAM_DIR) != 0)
 		{
 			return ec;
 		}

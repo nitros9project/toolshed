@@ -201,6 +201,7 @@ static error_code load_file(flex_path_id path)
 	}
 	if (ec == 0)
 	{
+		path->read_only = (path->entry.attributes & FLEX_ATTR_WRITE) != 0;
 		ec = _fx_set_data_start(path);
 	}
 	return ec;
