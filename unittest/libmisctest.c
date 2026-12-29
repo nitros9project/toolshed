@@ -8,6 +8,7 @@
 #include "cocotypes.h"
 #include "cococonv.h"
 #include "cocopath.h"
+#include "cocochars.h"
 #include <errno.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -350,6 +351,93 @@ static void test_source_date_epoch(void)
 	}
 }
 
+/* Draw screen codes one after another, as they'd be sent to a file or to a
+   terminal. */
+static const char *draw(coco_display display, int first, int last, int terminal)
+{
+	static char text[256 * COCO_GLYPH_TEXT_MAX];
+	size_t length = 0;
+	int code;
+
+	text[0] = '\0';
+	for (code = first; code <= last; code++)
+	{
+		coco_glyph glyph = _coco_screen_glyph(display, code);
+
+		length += _coco_glyph_text(&glyph, terminal, text + length, sizeof(text) - length);
+		if (length >= sizeof(text))
+		{
+			return "too long";
+		}
+	}
+
+	return text;
+}
+
+/* The nonbreaking space is spelled out, as it looks like any other. */
+#define BLOCKS	"\xC2\xA0" "▗▖▄▝▐▞▟▘▚▌▙▀▜▛█"
+#define CAPITALS	"@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]↑←"
+#define SYMBOLS	" !\"#$%&'()*+,-./0123456789:;<=>?"
+#define LOWERCASE	"^abcdefghijklmnopqrstuvwxyz{|}~_"
+
+void test_screen_glyphs()
+{
+	static const coco_display vdgs[] = { COCO_DISPLAY_VDG, COCO_DISPLAY_VDG_T1_INVERSE, COCO_DISPLAY_VDG_T1_LC,
+		COCO_DISPLAY_GIME_VDG_INVERSE, COCO_DISPLAY_GIME_VDG_LC };
+	int i, code;
+
+	for (i = 0; i < 5; i++)
+	{
+		int lowercase = vdgs[i] == COCO_DISPLAY_VDG_T1_LC || vdgs[i] == COCO_DISPLAY_GIME_VDG_LC;
+		const char *low = lowercase ? LOWERCASE : CAPITALS;
+
+		ASSERT_STRING_EQUALS(low, draw(vdgs[i], 0x00, 0x1F, 0));
+		ASSERT_STRING_EQUALS(SYMBOLS, draw(vdgs[i], 0x20, 0x3F, 0));
+		ASSERT_STRING_EQUALS(CAPITALS, draw(vdgs[i], 0x40, 0x5F, 0));
+		ASSERT_STRING_EQUALS(SYMBOLS, draw(vdgs[i], 0x60, 0x7F, 0));
+
+		for (code = 0; code < 0x100; code++)
+		{
+			coco_glyph glyph = _coco_screen_glyph(vdgs[i], code);
+			int inverse = code < 0x40 && (code >= 0x20 || !lowercase);
+
+			ASSERT_EQUALS(inverse, glyph.inverse);
+			ASSERT_EQUALS(code < 0x80 ? COCO_GLYPH_NO_COLOR : (code - 0x80) / 16, glyph.color);
+		}
+		for (code = 0x80; code < 0x100; code += 16)
+		{
+			ASSERT_STRING_EQUALS(BLOCKS, draw(vdgs[i], code, code + 15, 0));
+		}
+	}
+
+	for (code = 0; code < 0x100; code += 0x80)
+	{
+		ASSERT_STRING_EQUALS("ÇüéâäàåçêëèïîßÄÅóæÆôöøûùØÖÜ§£±°ƒ", draw(COCO_DISPLAY_GIME_HR, code, code + 0x1F, 1));
+		ASSERT_STRING_EQUALS(SYMBOLS CAPITALS LOWERCASE, draw(COCO_DISPLAY_GIME_HR, code + 0x20, code + 0x7F, 1));
+	}
+}
+
+void test_glyph_terminal_sequences()
+{
+	/* An inverse A, a normal A, a green block and an orange one. */
+	ASSERT_STRING_EQUALS("\033[7mA\033[0m", draw(COCO_DISPLAY_VDG, 0x01, 0x01, 1));
+	ASSERT_STRING_EQUALS("A", draw(COCO_DISPLAY_VDG, 0x41, 0x41, 1));
+	ASSERT_STRING_EQUALS("\033[38;5;46;48;5;16m▗\033[0m", draw(COCO_DISPLAY_VDG, 0x81, 0x81, 1));
+	ASSERT_STRING_EQUALS("\033[38;5;208;48;5;16m█\033[0m", draw(COCO_DISPLAY_VDG, 0xFF, 0xFF, 1));
+}
+
+void test_display_names()
+{
+	ASSERT_EQUALS(COCO_DISPLAY_VDG, _coco_display_from_name("vdg"));
+	ASSERT_EQUALS(COCO_DISPLAY_VDG_T1_INVERSE, _coco_display_from_name("vdg-t1-inverse"));
+	ASSERT_EQUALS(COCO_DISPLAY_VDG_T1_LC, _coco_display_from_name("vdg-t1-lc"));
+	ASSERT_EQUALS(COCO_DISPLAY_GIME_VDG_INVERSE, _coco_display_from_name("GIME-VDG-Inverse"));
+	ASSERT_EQUALS(COCO_DISPLAY_GIME_VDG_LC, _coco_display_from_name("gime-vdg-lc"));
+	ASSERT_EQUALS(COCO_DISPLAY_GIME_HR, _coco_display_from_name("gime-hr"));
+	ASSERT_EQUALS(COCO_DISPLAY_NONE, _coco_display_from_name(""));
+	ASSERT_EQUALS(COCO_DISPLAY_NONE, _coco_display_from_name("vdg-t1"));
+}
+
 int main(void)
 {
 	RUN(test_delete_tail);
@@ -370,6 +458,9 @@ int main(void)
 	RUN(test_os9_strings);
 	RUN(test_decb_string_short_extension);
 	RUN(test_source_date_epoch);
+	RUN(test_screen_glyphs);
+	RUN(test_glyph_terminal_sequences);
+	RUN(test_display_names);
 
 	return TEST_REPORT();
 }

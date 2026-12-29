@@ -960,6 +960,63 @@ void test_decb_command_dir_unended_disk_name()
 	remove(DECB_DIR_IMAGE);
 }
 
+/* dir -u shows names as each display does.  The disk name and the names of
+   two files are poked in, as not every shell and file system takes such
+   names. */
+void test_decb_command_dir_displays()
+{
+	static const struct
+	{
+		const char *option;
+		const char *disk_name;
+		const char *lowercase;
+		const char *blocks;
+	} displays[] = {
+		{"", "\n\\317\\323\\271\n", "\nhi^_`\\177\\10  txt  2  B  1\n", "\n\\201\\237\\212\\200\\240\\341A  BIN  2  B  1\n"},
+		{"-u=vdg", "\n█▄▚\n", "\nhi↑←`\\177\\10  txt  2  B  1\n", "\n▗█▌\xC2\xA0\xC2\xA0▗A  BIN  2  B  1\n"},
+		{"-u=vdg-t1-inverse", "\n█▄▚\n", "\nhi↑←`\\177\\10  txt  2  B  1\n", "\n▗█▌\xC2\xA0\xC2\xA0▗A  BIN  2  B  1\n"},
+		{"-u=vdg-t1-lc", "\n█▄▚\n", "\nhi↑←^_\\10  txt  2  B  1\n", "\n▗█▌\xC2\xA0\xC2\xA0▗A  BIN  2  B  1\n"},
+		{"-u=gime-vdg-inverse", "\n█▄▚\n", "\nhi↑←`\\177\\10  txt  2  B  1\n", "\n▗█▌\xC2\xA0\xC2\xA0▗A  BIN  2  B  1\n"},
+		{"-u=gime-vdg-lc", "\n█▄▚\n", "\nhi↑←^_\\10  txt  2  B  1\n", "\n▗█▌\xC2\xA0\xC2\xA0▗A  BIN  2  B  1\n"},
+		{"-uGIME-HR", "\nOS9\n", "\nhi↑←^_\\10  txt  2  B  1\n", "\nüƒèÇ aA  BIN  2  B  1\n"}
+	};
+	static const char disk_name[] = "\317\323\271";
+	static const char names[2][12] = { "hi^_`\177\10 txt", "\201\237\212\200\240\341A BIN" };
+	char command[256];
+	int status, i, j;
+
+	remove(DECB_DIR_IMAGE);
+	ASSERT_EC(0, system("../decb/decb dskini " DECB_DIR_IMAGE " > /dev/null 2>&1"));
+	write_native_bytes(DECB_DIR_NATIVE, 10);
+	for (i = 0; i < 2; i++)
+	{
+		snprintf(command, sizeof(command), "../decb/decb copy -2b " DECB_DIR_NATIVE " " DECB_DIR_IMAGE ",F%d.BIN > /dev/null 2>&1", i);
+		ASSERT_EC(0, system(command));
+		for (j = 0; j < 11; j++)
+		{
+			poke_bytes(DECB_DIR_IMAGE, DECB_T17(3) + 32 * i + j, (u_char) names[i][j], 1);
+		}
+	}
+	for (i = 0; i < 4; i++)
+	{
+		poke_bytes(DECB_DIR_IMAGE, DECB_T17(17) + i, (u_char) disk_name[i], 1);
+	}
+
+	for (i = 0; i < (int) (sizeof(displays) / sizeof(displays[0])); i++)
+	{
+		snprintf(command, sizeof(command), "../decb/decb dir %s " DECB_DIR_IMAGE, displays[i].option);
+		status = run_command_timed(command, 10, dir_output, sizeof(dir_output));
+		ASSERT_EQUALS(0, status);
+		ASSERT(displays[i].option, strstr(dir_output, displays[i].disk_name) != NULL);
+		ASSERT(displays[i].option, strstr(dir_output, displays[i].lowercase) != NULL);
+		ASSERT(displays[i].option, strstr(dir_output, displays[i].blocks) != NULL);
+		ASSERT("no color outside a terminal", strchr(dir_output, '\033') == NULL);
+	}
+
+	remove(DECB_DIR_IMAGE);
+	remove(DECB_DIR_NATIVE);
+}
+
 /* A directory sector that can't be read doesn't hide those after it. */
 void test_decb_command_dir_missing_directory_sector()
 {
@@ -2224,6 +2281,7 @@ int main()
 	RUN(test_decb_commands_on_images_with_tracks);
 	RUN(test_decb_command_dir_fat_loop);
 	RUN(test_decb_command_dir_unended_disk_name);
+	RUN(test_decb_command_dir_displays);
 	RUN(test_decb_command_dir_missing_directory_sector);
 	RUN(test_decb_command_dir_long_pathname);
 	RUN(test_decb_command_kill_raw_path);

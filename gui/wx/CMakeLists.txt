@@ -59,6 +59,7 @@ set(TOOLSHED_CORE_SOURCES
     ${TOOLSHED_ROOT}/libdecb/libdecbopen.c
     ${TOOLSHED_ROOT}/libdecb/libdecbread.c
     ${TOOLSHED_ROOT}/libdecb/libdecbrename.c
+    ${TOOLSHED_ROOT}/libdecb/libdecbscreen.c
     ${TOOLSHED_ROOT}/libdecb/libdecbsrec.c
     ${TOOLSHED_ROOT}/libdecb/libdecbseek.c
     ${TOOLSHED_ROOT}/libdecb/libdecbdisk.c
@@ -95,9 +96,11 @@ set(TOOLSHED_CORE_SOURCES
     ${TOOLSHED_ROOT}/libflex/libflexread.c
     ${TOOLSHED_ROOT}/libflex/libflextext.c
     ${TOOLSHED_ROOT}/libflex/libflexwrite.c
+    ${TOOLSHED_ROOT}/libmisc/libmiscchars.c
     ${TOOLSHED_ROOT}/libmisc/libmisccococonv.c
     ${TOOLSHED_ROOT}/libmisc/libmiscendian.c
     ${TOOLSHED_ROOT}/libmisc/libmiscqueue.c
+    ${TOOLSHED_ROOT}/libmisc/libmiscterminal.c
     ${TOOLSHED_ROOT}/libmisc/libmiscutil.c
     ${TOOLSHED_ROOT}/libsys/crc.c
     ${TOOLSHED_ROOT}/libsys/prsnam.c
