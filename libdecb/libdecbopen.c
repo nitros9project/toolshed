@@ -271,9 +271,24 @@ error_code _decb_create(decb_path_id * path, char *pathlist, int mode,
 					}
 					else
 					{
-						_diskimage_close((*path)->disk);
-						term_pd(*path);
-						_decb_kill(pathlist);
+						error_code close_ec;
+
+						/* Erase the entry found here.  Opening the file by
+						   pathlist can't find it if the name was cut to fit
+						   the entry, as FILE.TEXT is to FILE.TEX. */
+
+						ec = _decb_erase_entry(*path,
+								       (*path)->directory_entry_index - 1,
+								       &de);
+						close_ec = _decb_close(*path);
+						if (ec == 0)
+						{
+							ec = close_ec;
+						}
+						if (ec != 0)
+						{
+							return ec;
+						}
 						return _decb_create(path,
 								    pathlist,
 								    mode,

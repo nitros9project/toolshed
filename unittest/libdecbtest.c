@@ -435,6 +435,92 @@ void test_decb_create()
 	}
 }
 
+#define DECB_CUT	"test_decb_cut.dsk"
+
+/* Names too long for a directory entry are cut to fit.  Creating one again
+   replaces the file, and gives back its granules. */
+void test_decb_create_replaces_cut_name()
+{
+	static const struct
+	{
+		char *pathlist;
+		char *made;
+	} names[] = {
+		{DECB_CUT ",FILE.TEXT", DECB_CUT ",FILE.TEX"},
+		{DECB_CUT ",LONGNAMES.B", DECB_CUT ",LONGNAME.B"},
+		{DECB_CUT ",._NEW.TXT", DECB_CUT ",._NE"},
+		{DECB_CUT ",FILE.TEXT:0", DECB_CUT ",FILE.TEX:0"},
+	};
+	u_char data[5000], back[5000];
+	decb_path_id p;
+	error_code ec;
+	u_int before, after, size;
+	int i, round;
+
+	for (i = 0; i < (int) (sizeof(names) / sizeof(names[0])); i++)
+	{
+		remove(DECB_CUT);
+		ec = _decb_dskini(DECB_CUT, 35, NULL, 1, 256, 0);
+		ASSERT_EQUALS(0, ec);
+		ec = TSDECBFree(DECB_CUT ",", &before);
+		ASSERT_EQUALS(0, ec);
+
+		for (round = 1; round <= 3; round++)
+		{
+			memset(data, round, sizeof(data));
+			ec = _decb_create(&p, names[i].pathlist, FAM_READ | FAM_WRITE, 0, 1);
+			ASSERT_EQUALS(0, ec);
+			size = sizeof(data);
+			ec = _decb_write(p, data, &size);
+			ASSERT_EQUALS(0, ec);
+			ec = _decb_close(p);
+			ASSERT_EQUALS(0, ec);
+		}
+
+		/* Only the last file is there, in 3 granules. */
+		ec = TSDECBFree(DECB_CUT ",", &after);
+		ASSERT_EQUALS(0, ec);
+		ASSERT_EQUALS(before - 3, after);
+
+		ec = _decb_open(&p, names[i].made, FAM_READ);
+		ASSERT_EQUALS(0, ec);
+		size = sizeof(back);
+		ec = _decb_read(p, back, &size);
+		ASSERT_EQUALS(0, ec);
+		ASSERT_EQUALS(sizeof(back), size);
+		ASSERT_MEM_EQUALS(data, back, sizeof(data));
+		ec = _decb_close(p);
+		ASSERT_EQUALS(0, ec);
+	}
+	remove(DECB_CUT);
+}
+
+
+/* A file that can't be erased is an error, and is still there. */
+void test_decb_create_replace_not_writable()
+{
+	decb_path_id p;
+	error_code ec;
+
+	remove(DECB_CUT);
+	ec = _decb_dskini(DECB_CUT, 35, NULL, 1, 256, 0);
+	ASSERT_EQUALS(0, ec);
+	ec = _decb_create(&p, DECB_CUT ",FILE.TXT", FAM_READ | FAM_WRITE, 0, 1);
+	ASSERT_EQUALS(0, ec);
+	ec = _decb_close(p);
+	ASSERT_EQUALS(0, ec);
+
+	ec = _decb_create(&p, DECB_CUT ",FILE.TXT", FAM_READ, 0, 1);
+	ASSERT_EQUALS(EOS_BMODE, ec);
+
+	ec = _decb_open(&p, DECB_CUT ",FILE.TXT", FAM_READ);
+	ASSERT_EQUALS(0, ec);
+	ec = _decb_close(p);
+	ASSERT_EQUALS(0, ec);
+	remove(DECB_CUT);
+}
+
+
 void test_decb_read()
 {
 	decb_path_id p;
@@ -1946,6 +2032,8 @@ int main()
 	RUN(test_decb_write_protect);
 	RUN(test_decb_dskini);
 	RUN(test_decb_create);
+	RUN(test_decb_create_replaces_cut_name);
+	RUN(test_decb_create_replace_not_writable);
 	RUN(test_decb_read);
 	RUN(test_decb_readln_across_granules);
 	RUN(test_decb_write);
