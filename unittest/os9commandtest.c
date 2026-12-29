@@ -4003,6 +4003,86 @@ void test_os9_copy_source_date_epoch()
 	ASSERT("unset, it is now", year >= 100);
 }
 
+#define ATTR_IMAGE	"test_os9_attr.dsk"
+
+static int attr_of(char *pathlist)
+{
+	coco_file_stat stat;
+
+	return _coco_gs_fd_pathlist(pathlist, &stat) == 0 ? stat.attributes : -1;
+}
+
+/* Permissions taken away can be given back, with attr and with the library,
+   but still keep the file from being opened. */
+void test_os9_attr_gives_permissions_back()
+{
+	char *names[] = {ATTR_IMAGE ",FILE", ATTR_IMAGE ",DIR"};
+	char command[256];
+	os9_path_id os9;
+	coco_path_id path;
+	u_int size = 5;
+	error_code ec;
+	int i;
+
+	remove(ATTR_IMAGE);
+	ec = system("../os9/os9 format -e " ATTR_IMAGE " > /dev/null 2>&1");
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_create(&os9, names[0], FAM_READ | FAM_WRITE, FAP_READ | FAP_WRITE);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_write(os9, "hello", &size);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_close(os9);
+	ASSERT_EQUALS(0, ec);
+	ec = _os9_makdir(names[1]);
+	ASSERT_EQUALS(0, ec);
+
+	for (i = 0; i < 2; i++)
+	{
+		int directory = i == 1 ? FAP_DIR : 0;
+		int attributes;
+
+		snprintf(command, sizeof(command), "../os9/os9 attr -q %s -nr -nw", names[i]);
+		ec = system(command);
+		ASSERT_EQUALS(0, ec);
+		attributes = attr_of(names[i]);
+		ASSERT_EQUALS(directory, attributes & (FAP_DIR | FAP_READ | FAP_WRITE));
+		ec = _coco_open(&path, names[i], FAM_READ | directory);
+		ASSERT_EQUALS(EOS_FNA, ec);
+		ec = _coco_open(&path, names[i], FAM_WRITE | directory);
+		ASSERT_EQUALS(EOS_FNA, ec);
+
+		snprintf(command, sizeof(command), "../os9/os9 attr -q %s -r -w", names[i]);
+		ec = system(command);
+		ASSERT_EQUALS(0, ec);
+		attributes = attr_of(names[i]);
+		ASSERT_EQUALS(directory | FAP_READ | FAP_WRITE, attributes & (FAP_DIR | FAP_READ | FAP_WRITE));
+
+		/* The library's permissions leave a directory a directory. */
+		ec = _coco_open(&path, names[i], FAM_WRITE | FAM_ATTRIBUTES);
+		ASSERT_EQUALS(0, ec);
+		ec = _coco_ss_attr(path, 0);
+		ASSERT_EQUALS(0, ec);
+		_coco_close(path);
+		attributes = attr_of(names[i]);
+		ASSERT_EQUALS(directory, attributes);
+		ec = _coco_open(&path, names[i], FAM_WRITE | FAM_ATTRIBUTES);
+		ASSERT_EQUALS(0, ec);
+		ec = _coco_ss_attr(path, FAP_READ | FAP_WRITE);
+		ASSERT_EQUALS(0, ec);
+		_coco_close(path);
+		attributes = attr_of(names[i]);
+		ASSERT_EQUALS(directory | FAP_READ | FAP_WRITE, attributes);
+	}
+
+	ec = _coco_gs_size_pathlist(names[0], &size);
+	ASSERT_EQUALS(0, ec);
+	ASSERT_EQUALS(5, size);
+	ec = system("../os9/os9 dcheck " ATTR_IMAGE " > /dev/null 2>&1");
+	ASSERT_EQUALS(0, ec);
+	remove(ATTR_IMAGE);
+}
+
+
 int main()
 {
 	remove("test.dsk");
@@ -4085,5 +4165,6 @@ int main()
 	RUN(test_os9_deldir_asks);
 	RUN(test_os9_dcheck_boot_tracks);
 	RUN(test_os9_copy_source_date_epoch);
+	RUN(test_os9_attr_gives_permissions_back);
 	return TEST_REPORT();
 }

@@ -53,6 +53,10 @@ typedef enum { NATIVE, OS9, DECB, CECB, DRAGONDOS, FLEX } _path_type;
 #define FAM_DIR		0x0080
 #define FAM_NOCREATE	0x0100
 #define FAM_RAW		0x0200
+/* Open an OS-9 file or directory whatever its permissions, to read or change
+   its attributes, as its owner can.  Other filesystems ignore this.  0x0400 is
+   DISKIMAGE_IGNORE_WRITE_PROTECT. */
+#define FAM_ATTRIBUTES	0x0800
 
 /* file access permissions */
 #define FAP_READ	0x01
