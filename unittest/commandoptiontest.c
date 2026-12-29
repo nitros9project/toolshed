@@ -41,20 +41,22 @@ static int image_exists(const char *pathname)
 }
 
 
+static const struct
+{
+	const char *tool;
+	const char *commands;
+} tools[] = {
+	{"cecb", "dir fstat dump dumpblock list bulkerase copy leader"},
+	{"decb", "attr binbust copy dir dsave dskini dump free fstat hdbconv info kill list rename reveal"},
+	{"os9", "attr cmp copy dcheck del deldir dir dsave dump free fstat gen id ident info list makdir modbust padrom rename reveal"},
+	{"dgndos", "attr copy dir dsave dskinit dump free fstat info kill list rename reveal"},
+	{"cflex", "attr check copy dir dsave dskinit dump free fstat gen info kill list rename"},
+};
+
+
 /* Every command refuses an option it doesn't have, says so, and fails. */
 void test_unknown_option_fails()
 {
-	static const struct
-	{
-		const char *tool;
-		const char *commands;
-	} tools[] = {
-		{"cecb", "dir fstat dump dumpblock list bulkerase copy leader"},
-		{"decb", "attr binbust copy dir dsave dskini dump free fstat hdbconv info kill list rename reveal"},
-		{"os9", "attr cmp copy dcheck del deldir dir dsave dump free fstat gen id ident info list makdir modbust padrom rename reveal"},
-		{"dgndos", "attr copy dir dsave dskinit dump free fstat info kill list rename reveal"},
-		{"cflex", "attr check copy dir dsave dskinit dump free fstat gen info kill list rename"},
-	};
 	char output[1024];
 	char commands[256];
 	char arguments[64];
@@ -80,6 +82,82 @@ void test_unknown_option_fails()
 			ASSERT_EQUALS(1, strstr(output, "unknown option") != NULL);
 		}
 	}
+	remove(OPTION_FILE);
+}
+
+
+/* Every command shows its help for -h, whatever comes after it, and does
+   nothing else.  Only decb dskini uses -h for something of its own. */
+void test_help_option()
+{
+	char output[8192];
+	char commands[256];
+	char arguments[64];
+	char *command;
+	size_t i;
+	int status;
+	int length;
+
+	remove(OPTION_FILE);
+	for (i = 0; i < sizeof(tools) / sizeof(tools[0]); i++)
+	{
+		strncpy(commands, tools[i].commands, sizeof(commands) - 1);
+		commands[sizeof(commands) - 1] = '\0';
+		for (command = strtok(commands, " "); command != NULL; command = strtok(NULL, " "))
+		{
+			if (strcmp(tools[i].tool, "decb") == 0 && strcmp(command, "dskini") == 0)
+			{
+				continue;
+			}
+			length = snprintf(arguments, sizeof(arguments), "%s -h " OPTION_FILE, command);
+			ASSERT_EQUALS(1, length > 0 && (size_t) length < sizeof(arguments));
+			status = run_tool(tools[i].tool, arguments, output, sizeof(output));
+			if (status != 0 || strstr(output, "Syntax:") == NULL)
+			{
+				printf("%s %s: status %d, output: %s\n", tools[i].tool, arguments, status, output);
+			}
+			ASSERT_EQUALS(0, status);
+			ASSERT_EQUALS(1, strstr(output, "Syntax:") != NULL);
+			ASSERT_EQUALS(0, image_exists(OPTION_FILE));
+		}
+	}
+
+	status = run_tool("os9", "format -h " OPTION_FILE, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(1, strstr(output, "Syntax:") != NULL);
+	ASSERT_EQUALS(0, image_exists(OPTION_FILE));
+}
+
+
+/* dump's header is left out by -t.  -h did the same until it became help. */
+void test_dump_header_option()
+{
+	char output[2048];
+	FILE *fp;
+	int status;
+
+	fp = fopen(OPTION_FILE, "wb");
+	ASSERT_EQUALS(1, fp != NULL);
+	fputs("hello\n", fp);
+	fclose(fp);
+
+	status = run_tool("os9", "dump " OPTION_FILE, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(1, strstr(output, "Addr") != NULL);
+	ASSERT_EQUALS(1, strstr(output, "6865") != NULL);
+
+	status = run_tool("os9", "dump -t " OPTION_FILE, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(1, strstr(output, "Addr") == NULL);
+	ASSERT_EQUALS(1, strstr(output, "6865") != NULL);
+
+	/* Help is shown instead of the file, also among other options. */
+	status = run_tool("os9", "dump -ch " OPTION_FILE, output, sizeof(output));
+	ASSERT_EQUALS(0, status);
+	ASSERT_EQUALS(1, strstr(output, "Syntax:") != NULL);
+	ASSERT_EQUALS(1, strstr(output, "6865") == NULL);
+	ASSERT_EQUALS(1, strstr(output, "deprecated") == NULL);
+
 	remove(OPTION_FILE);
 }
 
@@ -356,6 +434,8 @@ void test_decb_dskini_hdb_drives()
 int main()
 {
 	RUN(test_unknown_option_fails);
+	RUN(test_help_option);
+	RUN(test_dump_header_option);
 	RUN(test_executive_options);
 	RUN(test_os9_attr_options);
 	RUN(test_os9_copy_attribute_option);

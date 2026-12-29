@@ -651,7 +651,6 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 <tr><td>-c</td><td>don't display ASCII character data</td></tr>
 <tr><td>-e</td><td>dump output in C format</td></tr>
 <tr><td>-t</td><td>don't display header</td></tr>
-<tr><td>-h</td><td>don't display header (deprecated, use -t)</td></tr>
 <tr><td>-l</td><td>don't display line label/count</td></tr>
 <tr><td>-z</td><td>decode DECB or Dragon DOS binary</td></tr>
 </table>
@@ -1267,7 +1266,6 @@ This command will work on Disk BASIC and RBF disk image files as well as host fi
 <tr><td>-c</td><td>don't display ASCII character data</td></tr>
 <tr><td>-e</td><td>dump output in C format</td></tr>
 <tr><td>-t</td><td>don't display header</td></tr>
-<tr><td>-h</td><td>don't display header (deprecated, use -t)</td></tr>
 <tr><td>-l</td><td>don't display line label/count</td></tr>
 <tr><td>-z</td><td>decode DECB or Dragon DOS binary</td></tr>
 </table>
@@ -1581,7 +1579,6 @@ This command will work on Disk BASIC, RBF disk image files and Cassette files as
 <tr><td>-c</td><td>don't display ASCII character data</td></tr>
 <tr><td>-e</td><td>dump output in C format</td></tr>
 <tr><td>-t</td><td>don't display header</td></tr>
-<tr><td>-h</td><td>don't display header (deprecated, use -t)</td></tr>
 <tr><td>-l</td><td>don't display line label/count</td></tr>
 <tr><td>-z</td><td>decode DECB or Dragon DOS binary</td></tr>
 </table>
@@ -2193,7 +2190,6 @@ The tracks of a DMK, HFE or SDF image are laid out like a disk formatted by Drag
     -c        don't display ASCII character data
     -e        dump output in C format
     -t        don't display header
-    -h        don't display header (deprecated, use -t)
     -l        don't display line label/count
     -z        decode DECB or Dragon DOS binary
 
