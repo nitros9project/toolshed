@@ -117,11 +117,7 @@ static error_code writable(flex_path_id path)
 	{
 		return EOS_BMODE;
 	}
-	if (path->entry.attributes & FLEX_ATTR_WRITE)
-	{
-		return EOS_FNA;
-	}
-	return 0;
+	return path->read_only ? EOS_FNA : 0;
 }
 
 /* Point the file's last sector at a new one. */
@@ -445,6 +441,7 @@ error_code _flex_ss_fd(flex_path_id path, const flex_file_stat *stat)
 	if (ec == 0)
 	{
 		path->entry_dirty = 0;
+		path->read_only = (path->entry.attributes & FLEX_ATTR_WRITE) != 0;
 	}
 	return ec;
 }

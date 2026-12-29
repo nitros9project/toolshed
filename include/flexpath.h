@@ -136,6 +136,9 @@ typedef struct _flex_path_id
 	u_int		entry_slot;
 	flex_dir_entry	entry;
 	int		entry_dirty;
+	/* The file was protected when the path was opened, or by the path itself.
+	   Protection set by another path is for paths opened after it. */
+	int		read_only;
 
 	/* The file's data */
 	u_int		data_track;	/* first sector of data, past a random file's map */
