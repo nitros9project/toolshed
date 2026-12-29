@@ -181,6 +181,8 @@ void test_executive_options()
 		{"decb", "-Q dir", "unknown option 'Q'"},
 		{"decb", "-g0 dir", "-g wants a granule count from 1 to 192"},
 		{"decb", "-g193 dir", "-g wants a granule count from 1 to 192"},
+		{"decb", "dir -u", "-u needs a display"},
+		{"decb", "dir -u=gime-vdg", "-u needs a display"},
 		{"os9", "-Q dir", "unknown option 'Q'"},
 		{"dgndos", "-Q dir", "unknown option 'Q'"},
 		{"cflex", "-Q dir", "unknown option 'Q'"},

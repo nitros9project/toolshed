@@ -3,7 +3,8 @@ include ../rules.mak
 
 CFLAGS += -I../../../include -Wall -MMD -MP
 
-SRCS = libmiscendian.c libmisccococonv.c libmiscqueue.c libmiscutil.c
+SRCS = libmiscendian.c libmisccococonv.c libmiscqueue.c libmiscutil.c \
+	libmiscchars.c libmiscterminal.c
 OBJS = $(SRCS:.c=.o)
 DEPS = $(OBJS:.o=.d)
 

@@ -1908,6 +1908,29 @@ void test_decb_srec_encode_single_record()
 	ASSERT_EQUALS(EOS_IA, ec);
 }
 
+/* As measured by running the print routines of Color BASIC 1.3 and Super
+   Extended Color BASIC with every byte. */
+void test_decb_screen_code()
+{
+	static const coco_display narrow[] = { COCO_DISPLAY_VDG, COCO_DISPLAY_VDG_T1_INVERSE, COCO_DISPLAY_VDG_T1_LC,
+		COCO_DISPLAY_GIME_VDG_INVERSE, COCO_DISPLAY_GIME_VDG_LC };
+	int i, byte;
+
+	for (byte = 0; byte < 0x100; byte++)
+	{
+		int code = byte < 0x20 ? -1
+			: byte < 0x40 ? byte + 0x40
+			: byte < 0x60 ? byte
+			: byte < 0x80 ? byte - 0x60 : byte;
+
+		for (i = 0; i < 5; i++)
+		{
+			ASSERT_EQUALS(code, _decb_screen_code(narrow[i], byte));
+		}
+		ASSERT_EQUALS(byte < 0x20 ? -1 : byte, _decb_screen_code(COCO_DISPLAY_GIME_HR, byte));
+	}
+}
+
 int main()
 {
 	remove("test.dsk");
@@ -1956,5 +1979,7 @@ int main()
 	RUN(test_decb_srec_encode);
 	RUN(test_decb_srec_encode_errors);
 	RUN(test_decb_srec_encode_single_record);
+	RUN(test_decb_screen_code);
+
 	return TEST_REPORT();
 }
