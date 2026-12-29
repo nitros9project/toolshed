@@ -1,0 +1,1 @@
+* **`os9 format -l`**: Many large hard disk sizes, such as `-l524280`, were refused with "would number a track's sectors past 255", because the size worked out to more than 255 sectors per track. That limit no longer applies to raw images, which have no sector numbers, so they can be made in these sizes again. New since 2.7.0.
