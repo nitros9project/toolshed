@@ -5,6 +5,7 @@
  ********************************************************************/
 #include <stdio.h>
 #include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <fcntl.h>
 #include <string.h>
@@ -45,10 +46,17 @@ static int coco_open(const char *path, struct fuse_file_info *fi);
 static char *dsk = NULL;
 
 /*
- * No path into the image stays open between requests.  Each request opens the
- * path it needs and closes it before it returns, and main() has FUSE run one
- * request at a time.
+ * A file's path into the image stays open from open or create until release,
+ * so its permissions are checked once, and an OS-9 file keeps the clusters
+ * allocated ahead of it, without which small writes to several files leave
+ * each in too many segments.  Every other request opens the path it needs and
+ * closes it before it returns.  main() has FUSE run one request at a time.
  */
+typedef struct open_file
+{
+	coco_path_id path;	/* NULL while a FLEX file is empty */
+	int mode;
+} open_file;
 
 /* An error as FUSE wants it: a negative errno.  Read and write would report a
    positive number as a count of bytes. */
@@ -164,6 +172,96 @@ static error_code open_to_change(coco_path_id *p, const char *path, char *buff, 
 	}
 	fstat.perms = FAP_READ | FAP_WRITE;
 	return _coco_create(p, buff, mode, &fstat);
+}
+
+static open_file *get_open_file(struct fuse_file_info *fi)
+{
+	return (open_file *) (uintptr_t) fi->fh;
+}
+
+static int new_open_file(struct fuse_file_info *fi, int mode)
+{
+	open_file *file = calloc(1, sizeof(*file));
+
+	if (file == NULL)
+	{
+		return -ENOMEM;
+	}
+	file->mode = mode;
+	fi->fh = (uintptr_t) file;
+	return 0;
+}
+
+static error_code close_path(open_file *file)
+{
+	error_code ec = 0;
+
+	if (file->path != NULL)
+	{
+		ec = _coco_close(file->path);
+		file->path = NULL;
+	}
+	return ec;
+}
+
+static void free_open_file(struct fuse_file_info *fi)
+{
+	open_file *file = get_open_file(fi);
+
+	close_path(file);
+	free(file);
+	fi->fh = 0;
+}
+
+/* Open an open file's path, if it isn't already. */
+static error_code open_path(open_file *file, const char *path)
+{
+	error_code ec;
+	char *buff;
+	u_int size;
+
+	if (file->path != NULL)
+	{
+		/* Cutting a FLEX file to nothing deletes it from the disk, and
+		   writing to it again makes another. */
+		if (file->path->type != FLEX || _coco_gs_size(file->path, &size) != EOS_PNNF)
+		{
+			return 0;
+		}
+		close_path(file);
+	}
+
+	buff = dsk_path(path);
+	ec = open_to_change(&file->path, path, buff, file->mode);
+	if (ec != 0)
+	{
+		file->path = NULL;
+	}
+	free(buff);
+	return ec;
+}
+
+/* Close a path that may have changed a FLEX file's size, and list the file as
+   empty only if it has no sectors.  Growing it may have failed part way. */
+static error_code close_changed(coco_path_id p, const char *path)
+{
+	int is_flex = p->type == FLEX;
+	u_int size = 0;
+	error_code size_ec = is_flex ? _coco_gs_size(p, &size) : 0;
+	error_code ec = fuse_error(_coco_close(p));
+
+	if (is_flex && size_ec == 0)
+	{
+		if (size != 0)
+		{
+			remove_empty(path);
+		}
+		else if (ec == 0)
+		{
+			ec = add_empty(path);
+		}
+	}
+	return ec;
 }
 
 /*
@@ -590,22 +688,13 @@ static int coco_truncate(const char *path, off_t size)
 	ec = fuse_error(open_to_change(&p, path, buff, FAM_WRITE));
 	if (ec == 0)
 	{
-		int is_flex = p->type == FLEX;
 		error_code close_ec;
 
 		ec = fuse_error(_coco_ss_size(p, size));
-		close_ec = fuse_error(_coco_close(p));
+		close_ec = close_changed(p, path);
 		if (ec == 0)
 		{
 			ec = close_ec;
-		}
-		if (ec == 0 && size != 0)
-		{
-			remove_empty(path);
-		}
-		else if (ec == 0 && is_flex)
-		{
-			ec = add_empty(path);
 		}
 	}
 
@@ -622,43 +711,52 @@ static int coco_truncate(const char *path, off_t size)
 static int coco_open(const char *path, struct fuse_file_info *fi)
 {
 	error_code ec;
-	coco_path_id p;
-	char *buff;
 	int mflags = FAM_READ;
-
-	if (find_empty(path) != NULL)
-	{
-		return 0;
-	}
-
-	buff = dsk_path(path);
 
 	if ((fi->flags & O_ACCMODE) != O_RDONLY)
 	{
 		mflags |= FAM_WRITE;
 	}
-	if ((ec = fuse_error(_coco_open(&p, buff, mflags))) == 0)
+	ec = new_open_file(fi, mflags);
+	if (ec == 0 && find_empty(path) == NULL)
 	{
-		ec = fuse_error(_coco_close(p));
+		ec = fuse_error(open_path(get_open_file(fi), path));
+		if (ec != 0)
+		{
+			free_open_file(fi);
+		}
 	}
 
 #ifdef DEBUG
 	syslog(LOG_LEVEL, "coco_open(%s) = %d", path, ec);
 #endif
 
-	free(buff);
 	return ec;
+}
+
+
+/*
+ * coco_release - the last use of an open file has ended
+ *
+ * Note: the file may have been deleted, so there may be no path.
+ */
+static int coco_release(const char *path, struct fuse_file_info *fi)
+{
+#ifdef DEBUG
+	syslog(LOG_LEVEL, "coco_release(%s)", path);
+#endif
+
+	free_open_file(fi);
+	return 0;
 }
 
 
 static int coco_read(const char *path, char *buf, size_t size, off_t offset,
 		     struct fuse_file_info *fi)
 {
+	open_file *file = get_open_file(fi);
 	error_code ec;
-	error_code close_ec;
 	u_int _size = size;
-	coco_path_id p;
-	char *buff;
 	int result;
 
 	if (find_empty(path) != NULL)
@@ -666,26 +764,20 @@ static int coco_read(const char *path, char *buf, size_t size, off_t offset,
 		return 0;
 	}
 
-	buff = dsk_path(path);
-	ec = _coco_open(&p, buff, FAM_READ);
+	ec = open_path(file, path);
 	if (ec == 0)
 	{
-		ec = _coco_seek(p, offset, SEEK_SET);
-		if (ec == 0)
-		{
-			ec = _coco_read(p, buf, &_size);
-		}
-		if (ec == EOS_EOF)
-		{
-			/* Reading at the end of the file isn't an error. */
-			_size = 0;
-			ec = 0;
-		}
-		close_ec = _coco_close(p);
-		if (ec == 0)
-		{
-			ec = close_ec;
-		}
+		ec = _coco_seek(file->path, offset, SEEK_SET);
+	}
+	if (ec == 0)
+	{
+		ec = _coco_read(file->path, buf, &_size);
+	}
+	if (ec == EOS_EOF)
+	{
+		/* Reading at the end of the file isn't an error. */
+		_size = 0;
+		ec = 0;
 	}
 	result = ec == 0 ? (int) _size : fuse_error(ec);
 
@@ -694,7 +786,6 @@ static int coco_read(const char *path, char *buf, size_t size, off_t offset,
 	       (long long) size, (long long) offset, result);
 #endif
 
-	free(buff);
 	return result;
 }
 
@@ -702,31 +793,33 @@ static int coco_read(const char *path, char *buf, size_t size, off_t offset,
 static int coco_write(const char *path, const char *buf, size_t size,
 		      off_t offset, struct fuse_file_info *fi)
 {
+	open_file *file = get_open_file(fi);
 	error_code ec;
-	error_code close_ec;
 	u_int _size = size;
-	coco_path_id p;
-	char *buff;
 	int result;
 
-	buff = dsk_path(path);
-	ec = open_to_change(&p, path, buff, FAM_READ | FAM_WRITE);
+	ec = open_path(file, path);
 	if (ec == 0)
 	{
-		ec = _coco_seek(p, offset, SEEK_SET);
+		ec = _coco_seek(file->path, offset, SEEK_SET);
 		if (ec == 0)
 		{
-			ec = _coco_write(p, (char *) buf, &_size);
+			ec = _coco_write(file->path, (char *) buf, &_size);
 		}
-		close_ec = _coco_close(p);
-		if (ec == 0)
+		if (find_empty(path) != NULL)
 		{
-			ec = close_ec;
+			u_int file_size;
+
+			/* A write that fails may still have added sectors. */
+			if (_coco_gs_size(file->path, &file_size) == 0 && file_size != 0)
+			{
+				remove_empty(path);
+			}
+			else
+			{
+				close_path(file);
+			}
 		}
-	}
-	if (ec == 0 && _size != 0)
-	{
-		remove_empty(path);
 	}
 	result = ec == 0 ? (int) _size : fuse_error(ec);
 
@@ -735,7 +828,6 @@ static int coco_write(const char *path, const char *buf, size_t size,
 	       (long long) size, (long long) offset, result);
 #endif
 
-	free(buff);
 	return result;
 }
 
@@ -744,30 +836,34 @@ static int coco_create(const char *path, mode_t perms,
 		       struct fuse_file_info *fi)
 {
 	error_code ec = 0;
-	coco_path_id p;
+	open_file *file;
 	char *buff;
 	coco_file_stat fstat = { 0 };
 
 	int mflags = FAM_READ | FAM_WRITE;
 	fstat.perms = FAP_READ | FAP_WRITE;
 
+	ec = new_open_file(fi, mflags);
+	if (ec != 0)
+	{
+		return ec;
+	}
+	file = get_open_file(fi);
 	buff = dsk_path(path);
 
-	if ((fi->flags & O_ACCMODE) != O_RDONLY)
+	ec = fuse_error(_coco_create(&file->path, buff, mflags, &fstat));
+	if (ec != 0)
 	{
-		fstat.perms |= FAM_WRITE;
+		file->path = NULL;
 	}
-
-	if ((ec =
-	     fuse_error(_coco_create(&p, buff, mflags, &fstat))) == 0)
+	else if (file->path->type == FLEX)
 	{
-		int is_flex = p->type == FLEX;
-
-		ec = fuse_error(_coco_close(p));
-		if (ec == 0 && is_flex)
-		{
-			ec = add_empty(path);
-		}
+		ec = close_changed(file->path, path);
+		file->path = NULL;
+	}
+	if (ec != 0)
+	{
+		free_open_file(fi);
 	}
 
 #ifdef DEBUG
@@ -908,6 +1004,7 @@ static struct fuse_operations coco_filesystem_operations = {
 	.chmod = coco_chmod,
 	.readdir = coco_readdir,
 	.open = coco_open,
+	.release = coco_release,
 	.read = coco_read,
 	.write = coco_write,
 	.create = coco_create,
