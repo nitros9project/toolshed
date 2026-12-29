@@ -13,15 +13,17 @@
 
 #define UP_ARROW	"\xE2\x86\x91"
 #define LEFT_ARROW	"\xE2\x86\x90"
+#define BROKEN_BAR	"\xC2\xA6"
 
-/* 0x20 to 0x7E are ASCII, except where a display says otherwise. */
+/* Screen characters 0x20 to 0x7F: ASCII, but for the arrows, 0x60 and 0x7F,
+   and the vertical bar, which is drawn with a gap. */
 static const char *const ascii[] = {
 	" ", "!", "\"", "#", "$", "%", "&", "'", "(", ")", "*", "+", ",", "-", ".", "/",
 	"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ":", ";", "<", "=", ">", "?",
 	"@", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O",
 	"P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "[", "\\", "]", UP_ARROW, LEFT_ARROW,
 	"^", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o",
-	"p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "{", "|", "}", "~", "_"
+	"p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "{", BROKEN_BAR, "}", "~", "_"
 };
 
 /* The four low bits light the upper left, upper right, lower left and lower

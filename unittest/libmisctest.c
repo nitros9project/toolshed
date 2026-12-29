@@ -378,7 +378,7 @@ static const char *draw(coco_display display, int first, int last, int terminal)
 #define BLOCKS	"\xC2\xA0" "▗▖▄▝▐▞▟▘▚▌▙▀▜▛█"
 #define CAPITALS	"@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]↑←"
 #define SYMBOLS	" !\"#$%&'()*+,-./0123456789:;<=>?"
-#define LOWERCASE	"^abcdefghijklmnopqrstuvwxyz{|}~_"
+#define LOWERCASE	"^abcdefghijklmnopqrstuvwxyz{¦}~_"
 
 void test_screen_glyphs()
 {
