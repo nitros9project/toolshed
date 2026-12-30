@@ -92,6 +92,7 @@ error_code _os9_create(os9_path_id * path, char *pathlist, int mode,
 		char *filename;
 		os9_path_id parent_path;
 		os9_dir_entry newDEntry;
+		u_char os9name[D_NAMELEN + 1];	/* newDEntry.name has no room for a nul */
 
 
 		term_pd(*path);
@@ -222,9 +223,11 @@ error_code _os9_create(os9_path_id * path, char *pathlist, int mode,
 		}
 
 		memset(&newDEntry, 0, sizeof(os9_dir_entry));
-		strcpy((char *) &(newDEntry.name), filename);
+		memset(os9name, 0, sizeof(os9name));
+		strncpy((char *) os9name, filename, D_NAMELEN);
 		free(filename);
-		CStringToOS9String((u_char *) & (newDEntry.name));
+		CStringToOS9String(os9name);
+		memcpy(newDEntry.name, os9name, D_NAMELEN);
 		_int3(newLSN, newDEntry.lsn);
 
 		_os9_seek(parent_path, 0, SEEK_SET);
@@ -432,7 +435,7 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 
 		for (;;)
 		{
-			char q[64];
+			u_char q[D_NAMELEN + 1];
 			int mode = (*path)->mode;
 
 
@@ -452,11 +455,9 @@ error_code _os9_open(os9_path_id * path, char *pathlist, int mode)
 
 			/* 2. Try to match up the pathlist element to this entry. */
 
-			strcpy(q, (char *) diskent.name);
+			_os9_ncpy_name(diskent, q, sizeof(q));
 
-			if (strcasecmp
-			    ((char *) p,
-			     (char *) OS9StringToCString((u_char *) q)) == 0)
+			if (strcasecmp((char *) p, (char *) q) == 0)
 			{
 				(*path)->pl_fd_lsn = int3(diskent.lsn);
 				(*path)->filepos = 0;
@@ -848,6 +849,7 @@ error_code _os9_file_exists(os9_path_id folder_path, char *filename)
 {
 	error_code ec = 0;
 	os9_dir_entry dentry;
+	u_char name[D_NAMELEN + 1];
 
 
 	_os9_seek(folder_path, 0, SEEK_SET);
@@ -866,8 +868,8 @@ error_code _os9_file_exists(os9_path_id folder_path, char *filename)
 		}
 
 
-		if (strcasecmp
-		    (filename, (char *) OS9StringToCString(dentry.name)) == 0)
+		_os9_ncpy_name(dentry, name, sizeof(name));
+		if (strcasecmp(filename, (char *) name) == 0)
 		{
 			return EOS_FAE;
 		}

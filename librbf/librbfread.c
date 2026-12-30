@@ -249,9 +249,10 @@ error_code _os9_readdir(os9_path_id path, os9_dir_entry * dirent)
 error_code _os9_ncpy_name(os9_dir_entry e, u_char * name, size_t len)
 {
 	error_code ec = 0;
-	u_char c_name[D_NAMELEN];
+	u_char c_name[D_NAMELEN + 1];	/* a name that fills the entry has no nul */
 
 	memcpy(c_name, e.name, D_NAMELEN);
+	c_name[D_NAMELEN] = '\0';
 	OS9StringToCString(c_name);
 
 	strncpy((char *) name, (const char *) c_name, len);

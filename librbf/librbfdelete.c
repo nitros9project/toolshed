@@ -37,6 +37,7 @@ error_code _os9_delete_directory(char *pathlist)
 	{
 		u_int i = 0;
 		os9_dir_entry dentry;
+		u_char name[D_NAMELEN + 1];
 		char *dirpath;
 		os9_path_id path2;
 
@@ -48,19 +49,19 @@ error_code _os9_delete_directory(char *pathlist)
 			return ec;
 		}
 
-		OS9StringToCString(dentry.name);
+		_os9_ncpy_name(dentry, name, sizeof(name));
 
 		/* Skip over dot directories and empty entries. */
-		if (dentry.name[0] == '\0')
+		if (name[0] == '\0')
 			continue;
-		if (strcmp((char *) dentry.name, ".") == 0)
+		if (strcmp((char *) name, ".") == 0)
 			continue;
-		if (strcmp((char *) dentry.name, "..") == 0)
+		if (strcmp((char *) name, "..") == 0)
 			continue;
 
 		dirpath =
 			malloc(strlen((char *) pathlist) +
-			       strlen((char *) dentry.name) + 2);
+			       strlen((char *) name) + 2);
 		if (dirpath == NULL)
 		{
 			_os9_close(fold_path);
@@ -71,7 +72,7 @@ error_code _os9_delete_directory(char *pathlist)
 
 		strcpy(dirpath, pathlist);
 		strcat(dirpath, "/");
-		strcat(dirpath, (char *) dentry.name);
+		strcat(dirpath, (char *) name);
 
 		/* Determine if file is really another directory */
 		ec = _os9_open(&path2, dirpath, FAM_DIR | FAM_READ);
