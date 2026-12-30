@@ -263,6 +263,10 @@ error_code _flex_ncpy_name(const flex_dir_entry *entry, char *name, size_t lengt
 /* Number of sectors in an entry's file, with a random file's map. */
 u_int _flex_entry_sectors(const flex_dir_entry *entry);
 
+/* The full year of a date's year byte, which holds the year less 1900, or a
+   year of the century.  Less than 70 is taken as this century. */
+u_int _flex_full_year(u_int year);
+
 error_code _flex_gs_size(flex_path_id path, u_int *size);
 error_code _flex_gs_pos(flex_path_id path, u_int *pos);
 error_code _flex_gs_eof(flex_path_id path);

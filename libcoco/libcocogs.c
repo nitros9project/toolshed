@@ -77,7 +77,7 @@ static error_code flex_attributes(flex_path_id path, int *attributes)
 }
 
 
-/* A FLEX date has only two digits of the year. */
+/* A FLEX date has no time of day, so it is taken as noon. */
 static time_t flex_time(flex_path_id path)
 {
 	flex_file_stat stat;
@@ -89,7 +89,7 @@ static time_t flex_time(flex_path_id path)
 	}
 
 	memset(&when, 0, sizeof(when));
-	when.tm_year = stat.year < 70 ? (int)stat.year + 100 : (int)stat.year;
+	when.tm_year = (int)_flex_full_year(stat.year) - 1900;
 	when.tm_mon = (int)stat.month - 1;
 	when.tm_mday = (int)stat.day;
 	when.tm_hour = 12;

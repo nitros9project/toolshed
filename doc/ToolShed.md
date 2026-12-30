@@ -2435,13 +2435,15 @@ An existing file on the host that is or looks like a disk image is never replace
 
 The volume's name, number and date come first. Each file is listed with its name, extension, size in sectors, protection as attr shows it, an R if it is a random file, and its date.
 
+FLEX records a year as one byte: the year less 1900, or only its last two digits. A recorded year below 70 is shown as 20xx, and any other as 1900 plus the year.
+
     Directory of: disk.dsk,
 
-    Volume: CC-FLEX.FHL  Number: 502  Created: 11/27/82
+    Volume: CC-FLEX.FHL  Number: 502  Created: 11/27/1982
 
-    FLEX     SYS     37  ....    03/27/83
-    ERRORS   SYS      9  .... R  10/03/80
-    PRINT    SYS      1  WD..    10/09/82
+    FLEX     SYS     37  ....    03/27/1983
+    ERRORS   SYS      9  .... R  10/03/1980
+    PRINT    SYS      1  WD..    10/09/1982
 
     3 files, 47 sectors used, 19 sectors free (4788 bytes)
 
@@ -2552,7 +2554,7 @@ A file's protection, type, date, size and first and last sectors are shown. A fi
       Read protected     : No
       Catalog protected  : No
       File type          : Sequential
-      Date               : 04/25/82
+      Date               : 04/25/1982
       Sectors            : 3
       Data size          : 756 bytes
       First sector       : track 7, sector 17

@@ -87,7 +87,9 @@ static error_code do_fstat(char *file)
 	printf("  Read protected     : %s\n", (stat.attributes & FLEX_ATTR_READ) ? "Yes" : "No");
 	printf("  Catalog protected  : %s\n", (stat.attributes & FLEX_ATTR_CATALOG) ? "Yes" : "No");
 	printf("  File type          : %s\n", stat.random ? "Random" : "Sequential");
-	printf("  Date               : %02u/%02u/%02u\n", stat.month, stat.day, stat.year);
+	printf("  Date               : ");
+	cflex_print_date(stat.month, stat.day, stat.year);
+	putchar('\n');
 	printf("  Sectors            : %u\n", stat.sectors);
 	printf("  Data size          : %u bytes\n", stat.file_size);
 	printf("  First sector       : track %u, sector %u\n", stat.start_track, stat.start_sector);
