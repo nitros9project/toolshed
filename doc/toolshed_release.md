@@ -7,6 +7,9 @@ Do not use the old underscore tag format or modify existing release tags.
 The examples below use `2.7.0`. Substitute the new version, release date,
 branch name, commit IDs, PR numbers, and run IDs throughout.
 
+When releasing both, release DiskShed first. GitHub marks the newest release
+as Latest, and that should end up being ToolShed.
+
 ## 1. Start from current upstream main
 
 Check `git status --short --branch` first. Preserve any existing work; do
@@ -64,6 +67,12 @@ Check that the changelog includes relevant features, compatibility
 changes, fixes, and build updates. Historical version references in the
 changelog should remain unchanged.
 
+Leave out a fix for a bug that no release had, such as one in a feature that
+is itself new in this release. `git log -S'<text>' v2.6.1..` shows when the
+code arrived. Put changes that can break scripts, such as an option with a
+new meaning or a different exit status, where they will be seen. Try the
+commands an entry describes before relying on a commit message for it.
+
 ## 3. Build, test, and submit the release PR
 
 ```sh
@@ -110,7 +119,8 @@ assuming a compiler failure:
 gh run view <RUN> --repo nitros9project/toolshed --log-failed
 ```
 
-Merge the PR after checks pass. If it edits workflow files, the CLI token
+If the release has moved to another day, correct the changelog's date before
+merging. Squash-merge the PR after checks pass. If it edits workflow files, the CLI token
 needs `workflow` scope; otherwise GitHub can refuse the merge:
 
 ```sh
@@ -176,7 +186,10 @@ Expected assets:
 - `changelog.md`
 
 Download into a fresh directory and inspect the archives. Check that the
-core tools, including `dgndos`, and a nonempty HTML manual are present.
+core tools, including `dgndos` and `cflex`, and a nonempty HTML manual are
+present. `cocofuse` is only in the Linux package. Run the published tools on
+Linux and Windows: check the version, and copy a file to a new disk image and
+back.
 Compare downloaded SHA-256 hashes with the asset digests returned by
 `gh release view --json assets`.
 
@@ -192,17 +205,21 @@ shasum -a 256 toolshed-unix64-2.7.0.tgz toolshed-win64-2.7.0.zip > SHA256SUMS
 gh release upload v2.7.0 --repo nitros9project/toolshed SHA256SUMS
 ```
 
-Set the title to `ToolShed v2.7.0`, add the curated changelog entry ahead
-of the generated PR notes, and verify the release is published rather
-than a draft or prerelease. Mark it as latest when appropriate. macOS
-command-line packages are currently CI artifacts, not assets produced by
-the Make Release workflow.
+The workflow leaves the title as the tag, `v2.7.0`. Set it to
+`ToolShed v2.7.0`, add the curated changelog entry ahead of the generated PR
+notes (`gh release edit --title --notes-file`), check that the generated
+notes start from the previous ToolShed release, and verify the release is
+published rather than a draft or prerelease. Mark it as latest when
+appropriate. macOS command-line packages are currently CI artifacts, not
+assets produced by the Make Release workflow.
 
 ## 6. Update and test Homebrew
 
 Repository: <https://github.com/nitros9project/homebrew-toolshed>
 
-On a feature branch, update **`Formula/Toolshed.rb`** (capital `T`).
+In a fresh clone, on a feature branch, update **`Formula/Toolshed.rb`**
+(capital `T`). The branch is pushed to that repository itself. It has no CI,
+so the local test below is the only check.
 The formula builds from source, so use the tagged source archive, never
 the `toolshed-unix64-*.tgz` Linux binary package:
 
@@ -247,8 +264,20 @@ If ToolShed is already installed, use the appropriate `reinstall` or
 as validation.
 
 Verify the installed `os9` reports `ToolShed 2.7.0`, then merge the
-Homebrew PR. Account for any temporary test tap or developer-mode setting
-created during validation; do not uninstall or overwrite unrelated tools.
+Homebrew PR. `cocofuse` is built on macOS only if a `fuse-t` command is
+found; say so in the PR if it was not.
+
+Remove the test installation and tap, if ToolShed was not installed with
+Homebrew before. Remove the trust first, while the tap still exists:
+
+```sh
+brew uninstall release-test/toolshed/toolshed
+brew untrust --formula release-test/toolshed/toolshed
+brew untap release-test/toolshed
+```
+
+Account for any developer-mode setting created during validation; do not
+uninstall or overwrite unrelated tools.
 
 ## 7. Verify wiki documentation
 
@@ -256,15 +285,17 @@ The manual belongs at:
 <https://github.com/nitros9project/toolshed/wiki>
 
 `.github/workflows/sync-release-to-wiki.yml` listens for a published
-release, but do not assume it ran. Releases created with a workflow's
-`GITHUB_TOKEN` generally do not trigger other workflows.
+release, but it has not run for any release so far: releases created with a
+workflow's `GITHUB_TOKEN` do not trigger other workflows. Expect to update
+the wiki by hand.
 
 Check that wiki `Home.md` matches `doc/ToolShed.md` from the release tag.
-If automatic synchronization did not occur, clone
-`git@github.com:nitros9project/toolshed.wiki.git`, review the existing
-content, copy the tagged manual to `Home.md`, and commit/push the update.
-Discover the wiki's default branch instead of assuming it is `main`
-(it was `master` for v2.7.0).
+If it does not, clone `git@github.com:nitros9project/toolshed.wiki.git` and
+compare `Home.md` with the **previous** release's manual. If they are the same,
+nobody has edited the wiki and it is safe to replace; otherwise review the
+differences first. Copy the tagged manual to `Home.md`, and `doc/cover.jpg` if
+it has changed, then commit and push. The wiki's branch is `master`, not
+`main`.
 
 ## DiskShed releases
 
@@ -272,7 +303,14 @@ DiskShed uses `.github/workflows/diskshed-release.yml` (**Release DiskShed**).
 Its tag pattern is `DiskShed-v*`; the parser must strip `DiskShed-v` so
 `DiskShed-v1.0.0` produces version `1.0.0`, not `DiskShed-v1.0.0`.
 
-After validating and merging any preparation PR, wait for the **Build
+Every release needs a preparation PR that sets the version in
+`gui/wx/CMakeLists.txt`, `project(DiskShed VERSION ...)`. The file names take
+their version from the tag, but the macOS application takes it from there;
+DiskShed 1.0.0 was released saying it was 0.1.0. Build DiskShed as
+`gui/wx/README.md` describes, and check the version, opening images, and
+importing, renaming and deleting files on OS-9 and Disk BASIC images.
+
+After merging it, wait for the **Build
 DiskShed** run on `main`, which includes the macOS builds that pull requests
 skip. Then tag the merge commit:
 
@@ -283,9 +321,20 @@ git push upstream refs/tags/DiskShed-v1.0.0
 
 The workflow publishes macOS ARM64/Intel and Windows ZIPs, a Linux
 AppImage, and a `.sha256` file for each binary. Verify all four builds,
-the checksum verification job, release title, and asset filenames. The
-same macOS runner-capacity retry guidance applies. Do not bump the
-ToolShed CLI version or Homebrew formula solely for a DiskShed release.
+the checksum verification job, release title, and asset filenames: eight
+files in all. The same macOS runner-capacity retry guidance applies. The
+ARM64 job of this workflow needed a rerun for both 1.0.0 and 1.1.0; until all
+four builds pass, nothing is published. Do not bump the ToolShed CLI version
+or Homebrew formula solely for a DiskShed release.
+
+Download the files, check them against their `.sha256` files, and start the
+macOS and Windows programs. They are unsigned, so a copy downloaded with a
+browser causes a security warning.
+
+The workflow publishes the release without notes. Add them with
+`gh release edit --notes-file`. List only what reaches DiskShed: changes in
+`gui/wx` and in the libraries it uses, for OS-9 and Disk BASIC images. It does
+not open Dragon DOS or FLEX disks.
 
 ## Final checklist
 
@@ -295,8 +344,10 @@ ToolShed CLI version or Homebrew formula solely for a DiskShed release.
 - [ ] Upstream PR checks passed and PR merged.
 - [ ] Builds of the merge commit on `main` passed, including both macOS architectures.
 - [ ] Annotated tag pushed to upstream on the exact merged commit.
-- [ ] Release workflow succeeded; published title, notes, and assets verified.
+- [ ] Release workflow succeeded (rerun if a macOS job got no runner); published title, notes, and assets verified.
 - [ ] Downloaded package contents and SHA-256 checksums verified.
 - [ ] Homebrew candidate installed/tested and formula PR merged.
 - [ ] Wiki manual matches the tagged manual.
+- [ ] ToolShed, not DiskShed, is marked as the Latest release.
+- [ ] `main` fast-forwarded locally and on the fork; merged release branches deleted.
 - [ ] Remaining local changes and temporary test setup reported.
