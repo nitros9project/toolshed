@@ -38,8 +38,9 @@ build/wx/toolshed-image-smoke path/to/image.dsk --ident CMDS/shell
 ## Release binaries
 
 The `Build DiskShed` GitHub Actions workflow creates native binaries on their
-respective operating systems rather than cross-compiling the GUI. Every branch
-and pull request produces downloadable workflow artifacts for:
+respective operating systems rather than cross-compiling the GUI. Every push to
+`main` produces downloadable workflow artifacts for the four targets below. Pull
+requests that change `gui/` build only the Windows and Linux ones.
 
 - macOS on Apple silicon (`arm64`)
 - macOS on Intel (`x86_64`)
@@ -47,17 +48,21 @@ and pull request produces downloadable workflow artifacts for:
 - Linux (`x86_64` AppImage)
 
 The macOS and Windows builds link wxWidgets statically. The Linux AppImage
-bundles wxGTK and its non-system runtime dependencies. Pushing a tag beginning
-with `v` builds all four artifacts, verifies their SHA-256 checksum files, and
+bundles wxGTK and its non-system runtime dependencies.
+
+Pushing a tag beginning with `DiskShed-v` runs the `Release DiskShed` workflow,
+which builds all four artifacts, verifies their SHA-256 checksum files, and
 attaches them to the corresponding GitHub release. For example:
 
 ```sh
-git tag v0.1.0
-git push upstream v0.1.0
+git tag -a DiskShed-v1.1.0 <MERGE_COMMIT> -m "DiskShed v1.1.0"
+git push upstream refs/tags/DiskShed-v1.1.0
 ```
 
-Release tags should only be pushed after the version in this CMake project and
-the `DISKSHED_VERSION` workflow variable agree. The generated macOS and Windows
+The workflow takes the version in the file names from the tag, but the macOS
+application takes its own from `project(DiskShed VERSION ...)` in
+`CMakeLists.txt`. Update that, and merge it, before pushing the tag. See
+[Releasing ToolShed](../../doc/toolshed_release.md). The generated macOS and Windows
 packages are currently unsigned; code signing and macOS notarization can be
 added when the project has the required certificates and CI secrets.
 
