@@ -1,0 +1,1 @@
+* **`decb fstat` macros**: `decb fstat` lists a macro in EDTASM's symbol table without a value, as the one in the table is only an address inside EDTASM. The manual explains undefined macros, and why EDTASM leaves symbols from `SET` undefined.

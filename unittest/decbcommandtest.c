@@ -1317,7 +1317,8 @@ static void fstat_loadm(const unsigned char *bytes, u_int size, int ascii, int *
 	0x54, 0xA0, 0x00, 0x00 \
 
 /* EDTASM's table for a program with two macros, each called with its
-   arguments, and COUNT, which SET left undefined. */
+   arguments, and COUNT, which SET left undefined: SET never defines a symbol
+   in DISK EDTASM+ 01.00.00, as it passes $02 where it needs $03 at $3986. */
 #define MACTEST_SYMBOLS \
 	0x01, 0x00, 0x66, 0x00, 0x00, 0x94, 0x46, 0x4C, 0x41, 0x47, 0x30, 0x39, \
 	0x95, 0x44, 0x30, 0x30, 0x30, 0x31, 0x30, 0x1A, 0x85, 0x4C, 0x30, 0x30, \
@@ -1336,6 +1337,24 @@ static void fstat_loadm(const unsigned char *bytes, u_int size, int ascii, int *
 	0x47, 0x4F, 0x4E, 0x45, 0x00, 0x00, 0x85, 0x53, 0x54, 0x41, 0x52, 0x54, \
 	0x31, 0x00, 0x00 \
 
+/* EDTASM's table for CNT SET 5 and then CNT SET 6, with its SET corrected in
+   memory. */
+#define SETTEST_SYMBOLS \
+	0x01, 0x00, 0x0F, 0x00, 0x00, 0xA3, 0x43, 0x4E, 0x54, 0x00, 0x06, 0x85, \
+	0x53, 0x54, 0x41, 0x52, 0x54, 0x30, 0x00, 0x00
+
+/* EDTASM's table for a program with an unknown opcode, NOPE, which it takes to
+   be a macro, a macro DUP that is also a label, a macro LATER used before it is
+   defined, and ST, which is never defined. */
+#define BADMACRO_SYMBOLS \
+	0x01, 0x00, 0x1B, 0x00, 0x00, 0x12, 0x53, 0x54, 0x00, 0x00, 0x1C, 0x4E, \
+	0x4F, 0x50, 0x45, 0x00, 0x00, 0xCB, 0x44, 0x55, 0x50, 0x4A, 0x91, 0x1D, \
+	0x4C, 0x41, 0x54, 0x45, 0x52, 0x00, 0x00, 0x00
+
+/* EDTASM's table for a program with no symbols. */
+#define EMPTY_SYMBOLS \
+	0x01, 0x00, 0x01, 0x00, 0x00, 0x00
+
 /* EDTASM's /WS symbol table: DONE = 4, used before it is defined, START =
    $0E00, and the zero that ends it. */
 #define EDTASM_SYMBOLS \
@@ -1353,6 +1372,9 @@ void test_decb_command_fstat_loadm()
 	static const unsigned char unprintable[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 0x01, 'N', 'E', 0x00, 0x04, 0x00 };
 	static const unsigned char unended[] = { LOADM_BLOCKS, 0x01, 0x00, 0x08, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04 };
 	static const unsigned char mactest[] = { LOADM_BLOCKS, MACTEST_SYMBOLS };
+	static const unsigned char settest[] = { LOADM_BLOCKS, SETTEST_SYMBOLS };
+	static const unsigned char badmacro[] = { LOADM_BLOCKS, BADMACRO_SYMBOLS };
+	static const unsigned char empty[] = { LOADM_BLOCKS, EMPTY_SYMBOLS };
 	static const unsigned char errtest[] = { LOADM_BLOCKS, ERRTEST_SYMBOLS };
 	static const unsigned char no_length[] = { LOADM_BLOCKS, 0x01, 0x00, 0x02, 0x00, 0x00, 0x80, 0x00 };
 	static const unsigned char wrong_length[] = { LOADM_BLOCKS, 0x01, 0x00, 0x09, 0x00, 0x00, 0x84, 'D', 'O', 'N', 'E', 0x00, 0x04, 0x00 };
@@ -1401,9 +1423,25 @@ void test_decb_command_fstat_loadm()
 		"    NARG   $0002 (2) redefinable\n"
 		"    START  $3000 (12288)\n"
 		"    COUNT  $0000 (0) undefined\n"
-		"    STORE  $4B4B (19275) macro\n"
-		"    PRINT  $4AD7 (19159) macro\n"
+		"    STORE  macro\n"
+		"    PRINT  macro\n"
 		"    CHROUT $A002 (40962)\n") != NULL);
+	fstat_loadm(settest, sizeof(settest), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("a symbol from SET is redefinable", strstr(dir_output, "  Symbol table       : 2 symbols\n"
+		"    CNT    $0006 (6) redefinable\n"
+		"    START  $3000 (12288)\n") != NULL);
+	fstat_loadm(badmacro, sizeof(badmacro), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("macros have no value, defined or not", strstr(dir_output, "  Symbol table       : 4 symbols\n"
+		"    ST     $0000 (0) undefined\n"
+		"    NOPE   macro undefined\n"
+		"    DUP    macro multiply defined\n"
+		"    LATER  macro undefined\n") != NULL);
+	fstat_loadm(empty, sizeof(empty), 0, &status);
+	ASSERT_EQUALS(0, status);
+	ASSERT("an empty table has no symbols", strstr(dir_output, LOADM_BLOCK_LINES "  Symbol table       : 0 symbols\n") != NULL);
+	ASSERT("and no extra bytes", strstr(dir_output, "Extra bytes") == NULL);
 	fstat_loadm(errtest, sizeof(errtest), 0, &status);
 	ASSERT_EQUALS(0, status);
 	ASSERT("a symbol defined twice is noted", strstr(dir_output, "  Symbol table       : 3 symbols\n"
