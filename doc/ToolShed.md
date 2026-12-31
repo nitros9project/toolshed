@@ -1354,7 +1354,13 @@ This command is intended for Disk BASIC disk image files only.
 
 fstat displays detailed information about a file.
 
-For a binary M/L program, fstat also lists the blocks LOADM would load, each with its start address and length in hexadecimal and decimal, and the exec address from its postamble. If the file goes on after the postamble with the symbol table that EDTASM's `/WS` switch writes, fstat lists its symbols and their values, newest first as EDTASM keeps them, and notes a macro's name, a symbol that was never defined, one defined twice with different values, and one that may be given a new value, such as `NARG`. Bytes after the postamble that aren't such a table, or that hold a symbol name with a character that isn't printable, are only counted.
+For a binary M/L program, fstat also lists the blocks LOADM would load, each with its start address and length in hexadecimal and decimal, and the exec address from its postamble. If the file goes on after the postamble with the symbol table that EDTASM's `/WS` switch or ZBUG's `PS` command writes, fstat lists its symbols and their values, newest first as EDTASM keeps them, and notes a macro's name, a symbol that was never defined, one defined twice with different values, and one that may be given a new value, such as `NARG`. Bytes after the postamble that aren't such a table, or that hold a symbol name with a character that isn't printable, are only counted.
+
+Some things to know when reading a symbol table:
+
+* A macro is listed without a value, as the one in the table is only the place in memory where EDTASM kept the macro's text.
+* `macro undefined` is often a mistyped opcode. EDTASM takes an opcode it doesn't know to be a macro, so `NOPE` is added to the table. A macro that is used before it is defined is listed the same way.
+* DISK EDTASM+ 01.00.00 never defines a symbol given a value with `SET`: it reports `UNDEFINED SYMBOL`, uses zero for the value, and fstat lists the symbol as undefined. This is an error in EDTASM. It is corrected by changing the byte at `$3986` from `$02` to `$03` once EDTASM is in memory, and fstat then lists the symbol as redefinable.
 
 #### Example
 	decb fstat DISK.DSK,FILE.DOC

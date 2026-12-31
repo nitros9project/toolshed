@@ -243,7 +243,7 @@ static u_int be16(const u_char *p)
 
 
 /* Print the extra bytes after the postamble as the symbol table EDTASM's /WS
-   switch appends, if they are one.  EDTASM writes it as a block of type $01
+   switch or ZBUG's PS command appends, if they are one.  EDTASM writes it as a block of type $01
    with the number of bytes after its header and an address of $0000, and the
    bytes are its symbol table as it has it in memory: each symbol as a byte of
    flags and the name's length, the name and its value, newest first, and a
@@ -296,12 +296,18 @@ static void print_symbol_table(const u_char *data, u_int count)
 		int length = flags & SYMBOL_LENGTH;
 		u_int value = be16(&data[offset + 1 + length]);
 
-		printf("\n    %-6.*s $%04X (%u)", length, (const char *)&data[offset + 1], value, value);
-		/* A forward reference is usual, and doesn't change what the value is. */
+		printf("\n    %-6.*s", length, (const char *)&data[offset + 1]);
+		/* A macro's value is where EDTASM had its text in memory, which says
+		   nothing about the program. */
 		if (flags & SYMBOL_MACRO)
 		{
 			printf(" macro");
 		}
+		else
+		{
+			printf(" $%04X (%u)", value, value);
+		}
+		/* A forward reference is usual, and doesn't change what the value is. */
 		if ((flags & SYMBOL_DEFINED) == 0)
 		{
 			printf(" undefined");
