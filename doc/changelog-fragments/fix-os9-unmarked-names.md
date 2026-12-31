@@ -1,0 +1,1 @@
+* **`os9 del` and `os9 rename` with a damaged name**: OS-9 marks the last character of a name. With a name of 29 characters that isn't marked, these read and could change the memory after it, so a file that other commands could open might not be found, or the program could crash. The name is now taken as 29 characters.

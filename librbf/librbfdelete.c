@@ -208,7 +208,7 @@ error_code _os9_delete(char *pathlist)
 	while (_os9_gs_eof(parent_path) == 0)
 	{
 		os9_dir_entry dentry;
-		char fname[32];
+		u_char fname[D_NAMELEN + 1];
 
 
 		ec = _os9_readdir(parent_path, &dentry);
@@ -218,11 +218,9 @@ error_code _os9_delete(char *pathlist)
 			break;
 		}
 
-		strncpy(fname, (char *) dentry.name, 29);
+		_os9_ncpy_name(dentry, fname, sizeof(fname));
 
-		OS9StringToCString((u_char *) fname);
-
-		if (!strcasecmp(fname, filename))
+		if (!strcasecmp((char *) fname, filename))
 		{
 			u_char links;
 

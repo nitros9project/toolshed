@@ -400,6 +400,72 @@ static void test_longest_names(void)
 	remove(image);
 }
 
+/* Clear the top bit of the last character of a name in a raw image's
+   directory, which marks where the name ends. */
+static void unmark_name(const char *image, const char *longest)
+{
+	static u_char disk[35 * 18 * 256];
+	u_char marked[D_NAMELEN];
+	size_t size, i;
+	int found = 0;
+	FILE *fp = fopen(image, "rb+");
+
+	ASSERT("the image opens", fp != NULL);
+	size = fread(disk, 1, sizeof(disk), fp);
+	memcpy(marked, longest, D_NAMELEN);
+	marked[D_NAMELEN - 1] |= 0x80;
+	for (i = 0; i + D_NAMELEN <= size; i++)
+	{
+		if (memcmp(disk + i, marked, D_NAMELEN) == 0)
+		{
+			fseek(fp, (long) i + D_NAMELEN - 1, SEEK_SET);
+			fputc(longest[D_NAMELEN - 1], fp);
+			found++;
+		}
+	}
+	fclose(fp);
+	ASSERT_EQUALS(1, found);
+}
+
+/* A damaged entry can have a 29 character name with nothing to mark its end.
+   It is still 29 characters, so a file that opens can be renamed or deleted. */
+static void test_longest_name_unmarked(void)
+{
+	static char image[] = "test_names.dsk";
+	static char old_path[] = "test_names.dsk,ooooooooooooooooooooooooooooo";
+	static char new_path[] = "test_names.dsk,nnnnnnnnnnnnnnnnnnnnnnnnnnnnn";
+	static char other_path[] = "test_names.dsk,other";
+	static char *old_name = old_path + sizeof(image);
+	static char *new_name = new_path + sizeof(image);
+	os9_path_id p;
+	u_char data[1] = { 'a' };
+	u_int sectors, bytes;
+	int cluster_size = 0, lsn;
+	error_code ec;
+
+	remove(image);
+	ec = _os9_format(image, 0, 35, 18, 18, 1, 256, &cluster_size, "Names", 8, 8, 1, 1, 0, 0, 3,
+			 &sectors, &bytes);
+	ASSERT_EQUALS(0, ec);
+	os9_write_file(old_path, data, sizeof(data), &lsn);
+	os9_write_file(other_path, data, sizeof(data), &lsn);
+
+	unmark_name(image, old_name);
+	ASSERT_EC(0, _os9_open(&p, old_path, FAM_READ));
+	ASSERT_EC(0, _os9_close(p));
+	ASSERT_EC(EOS_FAE, _os9_rename(other_path, old_name));
+	ASSERT_EC(0, _os9_rename(old_path, new_name));
+	ASSERT_EC(EOS_PNNF, _os9_open(&p, old_path, FAM_READ));
+
+	/* The new name is marked. */
+	unmark_name(image, new_name);
+	ASSERT_EC(0, _os9_delete(new_path));
+	ASSERT_EC(EOS_PNNF, _os9_open(&p, new_path, FAM_READ));
+	ASSERT_EC(0, _os9_open(&p, other_path, FAM_READ));
+	ASSERT_EC(0, _os9_close(p));
+	remove(image);
+}
+
 void test_os9_read()
 {
 	os9_path_id p;
@@ -3707,6 +3773,7 @@ int main()
 	RUN(test_os9_format);
 	RUN(test_os9_create);
 	RUN(test_longest_names);
+	RUN(test_longest_name_unmarked);
 	RUN(test_os9_read);
 	RUN(test_os9_raw_read_end_of_disk);
 	RUN(test_os9_raw_write_position);
