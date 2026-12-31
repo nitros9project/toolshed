@@ -1,3 +1,0 @@
-* **`cocofuse` and open image files**: Some requests, such as access checks, left the image file open. Each request now closes any path it opens, and a file's own path is kept from when it is opened until it is released.
-* **`cocofuse` and `mv`**: Moving a file to another directory used to do nothing and report success. It is now refused as a move between filesystems is, so `mv` copies the file and deletes the original. Errors with no Unix equivalent are reported as I/O errors, rather than as one byte read or written.
-* **`cocofuse` on macOS**: The program is linked with a path to the fuse-t library in `/usr/local/lib`. It used to fail to start with "Library not loaded: @rpath/libfuse-t.dylib".

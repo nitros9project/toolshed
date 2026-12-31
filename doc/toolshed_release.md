@@ -69,12 +69,14 @@ changelog should remain unchanged.
 ```sh
 make -C build/unix -B
 git diff --check
-build/unix/os9/os9 --version
+build/unix/os9/os9 2>&1 | head -1
 ```
 
 Use `-B` to force rebuilding with the new version macro: an incremental
 build may keep binaries compiled with the previous version. Check that
-all unit-test suites pass and that the executable reports the new version.
+all unit-test suites pass and that the executable reports the new version:
+it is on the first line of the help shown when `os9` is run without a
+command. There is no `--version` option.
 
 The manual build needs the `markdown` command. Its Makefile currently
 ignores a missing-command error, so a successful `make` exit alone does
@@ -91,8 +93,10 @@ gh pr create --repo nitros9project/toolshed \
   --body "Update versions and changelog; local build and tests passed."
 ```
 
-Wait for all PR checks, including Linux GCC, Windows MinGW, and both
-macOS architectures. A local Apple clang build does not replace CI.
+Wait for all PR checks: Linux GCC, the Windows MinGW cross-build, and the
+native Windows build and tests. A local Apple clang build does not replace
+CI. The macOS builds are skipped for pull requests; they run on `main` after
+the merge.
 
 ```sh
 gh pr checks <PR> --repo nitros9project/toolshed --watch
@@ -104,14 +108,6 @@ assuming a compiler failure:
 
 ```sh
 gh run view <RUN> --repo nitros9project/toolshed --log-failed
-```
-
-A macOS ARM64 job can be cancelled without starting because GitHub has
-no hosted runner available. Check the job annotations. For that transient
-capacity failure, rerun failed jobs rather than changing the code:
-
-```sh
-gh run rerun <RUN> --repo nitros9project/toolshed --failed
 ```
 
 Merge the PR after checks pass. If it edits workflow files, the CLI token
@@ -126,6 +122,23 @@ a merge; verify the PR's state and obtain its actual merge commit:
 
 ```sh
 gh pr view <PR> --repo nitros9project/toolshed --json state,mergeCommit
+```
+
+Before tagging, wait for the builds of the merge commit on `main`, which
+include both macOS architectures:
+
+```sh
+gh run list --repo nitros9project/toolshed --branch main --commit <MERGE_COMMIT>
+gh run watch <RUN> --repo nitros9project/toolshed --exit-status
+```
+
+A macOS ARM64 job can be cancelled after about 15 minutes without starting,
+because GitHub has no hosted runner available. Check the job annotations.
+For that transient capacity failure, rerun failed jobs rather than changing
+the code:
+
+```sh
+gh run rerun <RUN> --repo nitros9project/toolshed --failed
 ```
 
 ## 4. Tag the merged commit on upstream
@@ -259,7 +272,9 @@ DiskShed uses `.github/workflows/diskshed-release.yml` (**Release DiskShed**).
 Its tag pattern is `DiskShed-v*`; the parser must strip `DiskShed-v` so
 `DiskShed-v1.0.0` produces version `1.0.0`, not `DiskShed-v1.0.0`.
 
-After validating and merging any preparation PR:
+After validating and merging any preparation PR, wait for the **Build
+DiskShed** run on `main`, which includes the macOS builds that pull requests
+skip. Then tag the merge commit:
 
 ```sh
 git tag -a DiskShed-v1.0.0 <MERGE_COMMIT> -m "DiskShed v1.0.0"
@@ -278,6 +293,7 @@ ToolShed CLI version or Homebrew formula solely for a DiskShed release.
 - [ ] Version strings and dated changelog updated on a feature branch.
 - [ ] Forced local rebuild, unit tests, and version check passed.
 - [ ] Upstream PR checks passed and PR merged.
+- [ ] Builds of the merge commit on `main` passed, including both macOS architectures.
 - [ ] Annotated tag pushed to upstream on the exact merged commit.
 - [ ] Release workflow succeeded; published title, notes, and assets verified.
 - [ ] Downloaded package contents and SHA-256 checksums verified.

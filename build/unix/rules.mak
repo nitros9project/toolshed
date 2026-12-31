@@ -1,6 +1,6 @@
 # Project-Wide Rules
 
-VERSION = 2.7.0
+VERSION = 2.8.0
 
 MERGE		= cat
 SOFTLINK	= ln -s
