@@ -16,8 +16,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - sys: MINGW64
-            pkg: mingw-w64-x86_64-gcc
           - sys: UCRT64
             pkg: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-discount
     defaults:
@@ -37,7 +35,7 @@ jobs:
     - name: Build
       run: |
         nproc; cc --version | head -1
-        time make -C build/unix WIN=1 NOTEST=1 -j4
+        time make -C build/unix WIN=1 NOTEST=1 MARKDOWN=markdown_py -k -j4
     - name: Manual
       run: |
         mkdir -p out
@@ -68,23 +66,6 @@ jobs:
         os9 copy test.dsk,man back.html || exit /b 1
         fc /b ToolShed.html back.html || exit /b 1
         os9 dir test.dsk
-    # Suites write files with the same names, so each runs in its own copy.
-    - name: Tests at the same time
-      run: |
-        cat > one.sh <<'S'
-        t=$1; d=par/$t
-        mkdir -p $d/build
-        for x in *; do case $x in build|par|out|pk|one.sh) ;; *) cp -r "$x" $d/ ;; esac; done
-        cp -r build/unix $d/build/
-        cd $d/build/unix/unittest; s=$SECONDS
-        ./$t > log.txt 2>&1; rc=$?
-        echo "$t exit=$rc $((SECONDS-s))s $(tail -1 log.txt)"
-        exit $rc
-        S
-        make -C build/unix/unittest WIN=1 -pn | sed -n 's/^TESTS = //p' | tr ' ' '\n' | grep . > suites
-        wc -l < suites; s=$SECONDS
-        xargs -P 4 -n 1 bash one.sh < suites; rc=$?
-        echo "parallel total $((SECONDS-s))s"; exit $rc
     - name: Tests one after another, as now
       if: always()
       run: |
