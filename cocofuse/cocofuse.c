@@ -932,10 +932,10 @@ static int coco_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
 			if (e.dentry.os9.name[0] != '\0')
 			{
 				/* entry is not empty, add it */
-				filler(buf,
-				       (char *) OS9StringToCString(e.dentry.
-								   os9.name),
-				       NULL, 0);
+				u_char name[D_NAMELEN + 1];
+
+				_os9_ncpy_name(e.dentry.os9, name, sizeof(name));
+				filler(buf, (char *) name, NULL, 0);
 			}
 			break;
 

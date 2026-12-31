@@ -330,6 +330,76 @@ void test_os9_create()
 	ASSERT_EQUALS(EOS_PNNF, ec);
 }
 
+/* A name can fill the 29 bytes a directory entry has for it, leaving no room
+   for a nul.  The bytes after it are the file's LSN. */
+static void test_longest_names(void)
+{
+	static const char *image = "test_names.dsk";
+	os9_path_id p;
+	coco_path_id dir;
+	coco_dir_entry entry;
+	u_char data[3] = "ab", back[3], name[64];
+	char longest[31], pathlist[100], inside[140];
+	error_code ec;
+	u_int size, sectors, bytes;
+	int cluster_size = 0;
+	int length, lsn, pass, found;
+
+	remove(image);
+	ec = _os9_format((char *) image, 0, 35, 18, 18, 1, 256, &cluster_size, "Names", 8, 8, 1, 1, 0, 0, 3,
+			 &sectors, &bytes);
+	ASSERT_EQUALS(0, ec);
+
+	for (length = 28; length <= 30; length++)
+	{
+		memset(longest, 'a' + length - 28, length);
+		longest[length] = '\0';
+
+		/* Make a file, then replace it. */
+		snprintf(pathlist, sizeof(pathlist), "%s,%s", image, longest);
+		if (length > D_NAMELEN)
+		{
+			ASSERT_EC(EOS_BPNAM, _os9_create(&p, pathlist, FAM_WRITE, FAP_READ | FAP_WRITE));
+			ASSERT_EC(EOS_BPNAM, _os9_makdir(pathlist));
+			continue;
+		}
+		for (pass = 0; pass < 2; pass++)
+		{
+			data[0] = (u_char)('a' + pass);
+			os9_write_file(pathlist, data, sizeof(data), &lsn);
+			ASSERT_EC(0, _os9_open(&p, pathlist, FAM_READ));
+			size = sizeof(back);
+			ASSERT_EC(0, _os9_read(p, back, &size));
+			ASSERT_EC(0, _os9_close(p));
+			ASSERT_EQUALS(sizeof(data), size);
+			ASSERT_MEM_EQUALS(data, back, sizeof(data));
+		}
+		ASSERT_EC(EOS_FAE, _os9_create(&p, pathlist, FAM_WRITE | FAM_NOCREATE, FAP_READ | FAP_WRITE));
+
+		/* It is listed under its whole name. */
+		snprintf(inside, sizeof(inside), "%s,.", image);
+		ASSERT_EC(0, _coco_open(&dir, inside, FAM_READ | FAM_DIR));
+		for (found = 0; _coco_readdir(dir, &entry) == 0;)
+		{
+			ASSERT_EC(0, _coco_ncpy_name(&entry, name, sizeof(name)));
+			found += strcmp((char *) name, longest) == 0;
+		}
+		_coco_close(dir);
+		ASSERT_EQUALS(1, found);
+		ASSERT_EC(0, _os9_delete(pathlist));
+
+		/* A directory of that name, with a file of that name in it. */
+		ASSERT_EC(0, _os9_makdir(pathlist));
+		snprintf(inside, sizeof(inside), "%s/%s", pathlist, longest);
+		os9_write_file(inside, data, sizeof(data), &lsn);
+		ASSERT_EC(0, _os9_open(&p, inside, FAM_READ));
+		ASSERT_EC(0, _os9_close(p));
+		ASSERT_EC(0, _os9_delete_directory(pathlist));
+		ASSERT_EC(EOS_PNNF, _os9_open(&p, pathlist, FAM_READ | FAM_DIR));
+	}
+	remove(image);
+}
+
 void test_os9_read()
 {
 	os9_path_id p;
@@ -3636,6 +3706,7 @@ int main()
 	RUN(test_os9_write_protect);
 	RUN(test_os9_format);
 	RUN(test_os9_create);
+	RUN(test_longest_names);
 	RUN(test_os9_read);
 	RUN(test_os9_raw_read_end_of_disk);
 	RUN(test_os9_raw_write_position);

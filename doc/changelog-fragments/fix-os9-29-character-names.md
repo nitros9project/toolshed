@@ -1,0 +1,1 @@
+* **OS-9 names of 29 characters**: Creating a file or directory with a name of 29 characters, the longest allowed, could crash, as it did on macOS. `os9 copy -r` had by then deleted the file it was replacing. Reading such a name also wrote one byte past the space for it.
