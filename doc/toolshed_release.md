@@ -102,8 +102,8 @@ gh pr create --repo nitros9project/toolshed \
   --body "Update versions and changelog; local build and tests passed."
 ```
 
-Wait for all PR checks: Linux GCC, the Windows MinGW cross-build, and the
-native Windows build and tests. A local Apple clang build does not replace
+Wait for all PR checks: Linux GCC, and the native Windows (MSYS2 MinGW64)
+build, tests and package. A local Apple clang build does not replace
 CI. The macOS builds are skipped for pull requests; they run on `main` after
 the merge.
 
@@ -151,6 +151,13 @@ the code:
 gh run rerun <RUN> --repo nitros9project/toolshed --failed
 ```
 
+To try the release workflow without publishing, run it by hand on a branch.
+It builds, downloads and lists the packages, and skips the release step:
+
+```sh
+gh workflow run release.yml --repo tlindner/toolshed --ref <BRANCH>
+```
+
 ## 4. Tag the merged commit on upstream
 
 Confirm the tag does not already exist, fetch the merged commit, and
@@ -169,8 +176,9 @@ fails, investigate and rerun the appropriate job; do not move the tag.
 ## 5. Verify the GitHub release
 
 Pushing `v*` triggers `.github/workflows/release.yml` (**Make Release**).
-It builds Linux and Windows packages, publishes the GitHub release, and
-attaches `changelog.md`. Do not create a competing release manually while
+It builds and tests the Linux and Windows packages with the jobs of
+`build.yml`, then publishes the GitHub release and attaches `changelog.md`.
+If either build fails, nothing is published. Do not create a competing release manually while
 the workflow is running.
 
 ```sh

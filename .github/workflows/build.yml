@@ -1,6 +1,8 @@
 name: Build
 
 on:
+  # Make Release uses these jobs to build the packages it publishes.
+  workflow_call:
   push:
     branches:
       - main
@@ -28,7 +30,7 @@ jobs:
     steps:
     - name: Setup Requirements
       run: |
-        sudo apt-get install mingw-w64 markdown libfuse-dev
+        sudo apt-get install markdown libfuse-dev
 
     - name: Checkout
       uses: actions/checkout@v5
@@ -37,27 +39,14 @@ jobs:
       run: |
         sudo make -C build/unix unixpackage
       
-    - name: Build Windows
-      run: |
-        sudo make -C build/unix winpackage
-
     - name: Results
       run: |
         [ -f build/unix/toolshed-*.tgz ] && ls build/unix/toolshed-*.tgz | xargs -I {} bash -c 'echo; md5sum {}; ls -al --color=auto {}; tar tzvf {}'
-        [ -f build/unix/toolshed-*.zip ] && ls build/unix/toolshed-*.zip | xargs -I {} bash -c 'echo; md5sum {}; ls -al --color=auto {}; unzip -l -v {}'
-
 
     - name: Upload Linux package
       uses: actions/upload-artifact@v7
       with:
         path: build/unix/toolshed-unix64-*.tgz
-        archive: false
-        if-no-files-found: error
-
-    - name: Upload Windows package
-      uses: actions/upload-artifact@v7
-      with:
-        path: build/unix/toolshed-win64-*.zip
         archive: false
         if-no-files-found: error
 
@@ -83,13 +72,56 @@ jobs:
           make
           diffutils
           zip
+          unzip
+          python-markdown
           mingw-w64-x86_64-gcc
 
-    # Built natively, WIN=1 also builds and runs the unit tests.
-    - name: Build and test
+    # MARKDOWN is needed here too: without it, make leaves an empty manual that
+    # the package step then takes to be up to date.
+    - name: Build
       shell: msys2 {0}
       run: |
-        make -C build/unix WIN=1
+        make -C build/unix WIN=1 NOTEST=1 MARKDOWN=markdown_py -j4
+
+    - name: Test
+      shell: msys2 {0}
+      run: |
+        make -C build/unix/unittest WIN=1
+
+    - name: Package
+      shell: msys2 {0}
+      run: |
+        make -C build/unix WIN=1 NOTEST=1 MARKDOWN=markdown_py package
+        unzip -l -v build/unix/toolshed-win64-*.zip
+        unzip -q build/unix/toolshed-win64-*.zip -d check
+        test -s check/toolshed-*/ToolShed.html
+        # The programs must run on a Windows without MSYS2.
+        for f in check/toolshed-*/*.exe; do
+          dlls=$(objdump -p "$f" | sed -n 's/.*DLL Name: //p')
+          echo "$f:" $dlls
+          test -n "$dlls"
+          if echo "$dlls" | grep -viE '^(kernel32|msvcrt)[.]dll$'; then
+            echo "$f needs a DLL that is not part of Windows" >&2
+            exit 1
+          fi
+        done
+
+    - name: Run the packaged tools without MSYS2
+      shell: cmd
+      run: |
+        set PATH=C:\Windows\System32;C:\Windows
+        cd check\toolshed-* || exit /b 1
+        os9 format -e -ds test.dsk || exit /b 1
+        os9 copy ToolShed.html test.dsk,man || exit /b 1
+        os9 copy test.dsk,man back.html || exit /b 1
+        fc /b ToolShed.html back.html || exit /b 1
+
+    - name: Upload Windows package
+      uses: actions/upload-artifact@v7
+      with:
+        path: build/unix/toolshed-win64-*.zip
+        archive: false
+        if-no-files-found: error
 
   # macOS runs only for pushes to main, not for pull requests or other branches.
   macos:
