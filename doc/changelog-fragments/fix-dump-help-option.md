@@ -1,1 +1,0 @@
-* **`dump -h`**: `-h` now shows the help, as it does for other commands, in `os9`, `decb`, `cecb`, `dgndos` and `cflex`. It used to leave out the header, with a warning since 2020 to use `-t` instead. A script that still uses `-h` for that needs `-t`. (SourceForge bug 15)
