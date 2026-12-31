@@ -67,7 +67,7 @@ error_code _os9_rename_ex(char *pathlist, char *new_name,
 	while ((ec = _os9_gs_eof(parent_path)) == 0)
 	{
 		int size;
-		u_char fname[32];
+		u_char fname[D_NAMELEN + 1];
 
 		size = sizeof(dentry);
 		ec = _os9_readdir(parent_path, dentry);
@@ -77,9 +77,7 @@ error_code _os9_rename_ex(char *pathlist, char *new_name,
 			break;
 		}
 
-		memcpy(fname, dentry->name, 29);
-
-		OS9StringToCString(fname);
+		_os9_ncpy_name(*dentry, fname, sizeof(fname));
 
 		if (strcasecmp((char *) fname, new_name) == 0
 		    && strcasecmp((char *) fname, filename) != 0)
@@ -105,7 +103,7 @@ error_code _os9_rename_ex(char *pathlist, char *new_name,
 	while ((ec = _os9_gs_eof(parent_path)) == 0)
 	{
 		int size;
-		u_char fname[32];	/* while dentry->name is 29 wide */
+		u_char fname[D_NAMELEN + 1];	/* dentry->name has no room for a nul */
 
 		size = sizeof(dentry);
 		ec = _os9_readdir(parent_path, dentry);
@@ -115,9 +113,7 @@ error_code _os9_rename_ex(char *pathlist, char *new_name,
 			break;
 		}
 
-		memcpy(fname, dentry->name, sizeof(dentry->name));
-
-		OS9StringToCString(fname);
+		_os9_ncpy_name(*dentry, fname, sizeof(fname));
 
 		if (strcasecmp((char *) fname, filename) == 0)
 		{
