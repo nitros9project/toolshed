@@ -1,6 +1,8 @@
 name: Build
 
 on:
+  # Make Release uses these jobs to build the packages it publishes.
+  workflow_call:
   push:
     branches:
       - main

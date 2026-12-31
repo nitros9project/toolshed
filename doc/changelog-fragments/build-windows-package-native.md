@@ -1,0 +1,2 @@
+* **Windows package**: CI builds the Windows package on Windows, with MSYS2's MinGW64 compiler, instead of cross-compiling it on Linux. The unit tests run before it is packaged, the packaged `os9` is tried, and the build fails if the manual is empty or a program needs a DLL that Windows doesn't have.
+* **Release workflow**: Make Release builds its packages with the same jobs that check pull requests. Run by hand on a branch, it builds and checks them without publishing.
